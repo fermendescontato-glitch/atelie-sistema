@@ -143,7 +143,7 @@
     const [cli, pj, pc] = await Promise.all([
       sb.from('clientes').select('id, nome').eq('ativo', true).order('nome'),
       sb.from('projetos').select('id, nome, precificacoes(preco_final)').not('status', 'in', '(arquivado,em_criacao)').order('atualizado_em', { ascending: false }),
-      sb.from('pecas').select('id, nome, variacao, preco_venda, quantidade').eq('ativo', true).order('nome')
+      sb.from('pecas').select('id, nome, variacao, preco_venda, preco_promocional, quantidade').eq('ativo', true).order('nome')
     ]);
     const clientes = cli.data || [], projetos = pj.data || [];
     estado.pecasVenda = pc.data || [];
@@ -246,7 +246,7 @@
       const p = (estado.pecasVenda || []).find((x) => x.id === e.target.value);
       if (!p) return;
       ed.itens = ed.itens.filter((i) => i.descricao || Number(i.valor_unitario));
-      ed.itens.push({ peca_id: p.id, descricao: p.nome + (p.variacao ? ' · ' + p.variacao : ''), quantidade: 1, valor_unitario: Number(p.preco_venda) || 0 });
+      ed.itens.push({ peca_id: p.id, descricao: p.nome + (p.variacao ? ' · ' + p.variacao : ''), quantidade: 1, valor_unitario: (Number(p.preco_promocional) > 0 && Number(p.preco_promocional) < Number(p.preco_venda) ? Number(p.preco_promocional) : Number(p.preco_venda)) || 0 });
       e.target.value = ''; desenharItens(); atTotal();
     });
     document.getElementById('add-proj').addEventListener('change', (e) => {

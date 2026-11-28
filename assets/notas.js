@@ -44,6 +44,7 @@
   }
 
   async function paraBase64(arquivo) {
+    if (/\.hei[cf]$/i.test(arquivo.name || '') || /hei[cf]/i.test(arquivo.type)) arquivo = await App.prepararImagem(arquivo);
     if (arquivo.type.startsWith('image/')) {
       const url = URL.createObjectURL(arquivo);
       const img = await new Promise((ok, falha) => { const i = new Image(); i.onload = () => ok(i); i.onerror = falha; i.src = url; });
@@ -88,7 +89,7 @@
         <p>Suba a nota e o sistema preenche os materiais. Você confere item por item antes de salvar.</p></div></div>
       <section class="card" id="etapa-arquivo">
         <h2>1. Arquivo da nota</h2><p class="sub">XML da nota fiscal (o mais preciso), PDF ou foto da nota ou do cupom.</p>
-        <input type="file" id="arq-nota" accept=".xml,text/xml,application/xml,application/pdf,image/*" class="sr-only">
+        <input type="file" id="arq-nota" accept=".xml,text/xml,application/xml,application/pdf,image/*,.heic,.heif" class="sr-only">
         <label for="arq-nota" class="botao">Escolher arquivo</label>
         <span class="ajuda" style="margin-left:10px;color:var(--texto-2);font-size:13px">PDF e foto são lidos pela Nath e contam no limite mensal dela.</span>
         <div id="status-nota" style="margin-top:12px"></div>
@@ -102,12 +103,13 @@
       if (!arq) return;
       if (arq.size > 10 * 1024 * 1024) { toast('O arquivo precisa ter até 10 MB.', true); return; }
       ed.arquivo = arq;
+      if (/\.hei[cf]$/i.test(arq.name || '') || /hei[cf]/i.test(arq.type)) { try { ed.arquivo = await App.prepararImagem(arq); } catch (e) { toast(e.message, true); return; } }
       status.innerHTML = '<div class="calculo">Lendo a nota...</div>';
       try {
         let nota;
         if (/xml/i.test(arq.type) || /\.xml$/i.test(arq.name)) nota = lerXML(await arq.text());
         else {
-          const b64 = await paraBase64(arq);
+          const b64 = await paraBase64(ed.arquivo);
           const { data, error } = await sb.functions.invoke('assistente', { body: { modo: 'nota', arquivo: b64 } });
           if (error) { let m = 'Não consegui ler a nota.'; try { m = (await error.context.json()).erro || m; } catch (_) { /* */ } throw new Error(m); }
           nota = data.nota || { itens: [] };

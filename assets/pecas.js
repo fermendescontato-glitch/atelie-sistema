@@ -29,8 +29,8 @@
     : `Desconto de <strong>${moeda(c.rs)}</strong> (<strong>${numero(c.pct, 1)}%</strong>) · sai por <strong>${moeda(c.final)}</strong>`;
   const blocoDesconto = (tipo, valor, rotulo) => `
         <div class="grade g2">
-          ${campo(rotulo || 'Desconto em', `<select name="desconto_tipo">${opcoes({ pct: '% (porcentagem)', valor: 'R$ (valor)' }, tipo || 'pct')}</select>`)}
-          ${campo('Desconto', `<div class="com-sufixo"><input type="number" step="any" min="0" name="desconto_valor" value="${valor ?? ''}"><span data-sufixo-desc>${(tipo || 'pct') === 'pct' ? '%' : 'R$'}</span></div>`)}
+          ${campo(rotulo || 'Desconto em', `<select name="desconto_tipo">${opcoes({ valor: 'R$ (valor)', pct: '% (porcentagem)' }, tipo || 'valor')}</select>`)}
+          ${campo('Desconto', `<div class="com-sufixo"><input type="number" step="any" min="0" name="desconto_valor" value="${valor ?? ''}"><span data-sufixo-desc>${(tipo || 'valor') === 'pct' ? '%' : 'R$'}</span></div>`)}
         </div>
         <div class="calculo" data-calc-desc style="margin-top:8px"></div>`;
 
@@ -122,7 +122,7 @@
           ${campo('Variação', `<input name="variacao" value="${esc(p.variacao)}" placeholder="Ex.: cru, 80 cm">`, '', 'Cor, tamanho ou modelo. Cada variação com preço ou estoque diferente vira uma peça separada.')}
           ${campo('Preço de venda', `<div class="com-sufixo"><input type="number" step="any" name="preco_venda" value="${p.preco_venda ?? ''}"><span>R$</span></div>`)}
           ${campo('Custo por peça', `<div class="com-sufixo"><input type="number" step="any" name="custo_unitario" value="${p.custo_unitario ?? ''}"><span>R$</span></div>`, '', 'Material + horas de trabalho de uma peça. Se a peça veio de um projeto, já vem preenchido.')}
-          ${p.id ? campo('Em estoque', `<input value="${numero(p.quantidade, 0)}" disabled>`, 'Para mudar, use + Entrada ou Vender.') : campo('Quantas você tem hoje', `<input type="number" step="1" min="0" name="quantidade" value="${p.quantidade ?? 1}">`)}
+          ${p.id ? campo('Em estoque', `<input type="number" step="1" min="0" name="quantidade" value="${numero(p.quantidade, 0).replace(/\./g, '')}">`, '', 'Se mudar, a diferença entra no histórico como ajuste. Para registrar produção ou venda, prefira + Entrada ou Vender.') : campo('Quantas você tem hoje', `<input type="number" step="1" min="0" name="quantidade" value="${p.quantidade ?? 1}">`)}
           ${campo('Avisar quando ficar abaixo de', `<input type="number" step="1" min="0" name="estoque_minimo" value="${p.estoque_minimo ?? 0}">`)}
         </div>
         <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--linha)">
@@ -131,19 +131,23 @@
         </div>
         <div style="margin-top:14px">${campo('Descrição', `<textarea name="descricao" rows="2" placeholder="Materiais, medidas, cuidados...">${esc(p.descricao)}</textarea>`)}</div>
         <div class="campo" style="margin-top:14px"><label>Fotos</label>
-          <div><input type="file" id="pc-fotos" accept="image/*" multiple class="sr-only"><label for="pc-fotos" class="botao sec peq">Adicionar fotos</label></div>
+          <div><input type="file" id="pc-fotos" accept="image/*,.heic,.heif" multiple class="sr-only"><label for="pc-fotos" class="botao sec peq">Adicionar fotos</label></div>
           <div class="miniaturas" id="pc-mini"></div></div>
-        <div class="calculo" id="pc-margem" style="margin-top:12px"></div>`,
+        <div class="calculo" id="pc-margem" style="margin-top:12px"></div>
+        ${p.id ? `<div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--linha);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+          <span class="ajuda" style="margin:0">Remover tira a peça da lista. Vendas e histórico continuam guardados.</span>
+          <button type="button" class="botao texto peq" id="pc-remover" style="color:var(--perigo)">Remover peça</button></div>` : ''}`,
       aoAbrir: (form) => {
         const mini = document.getElementById('pc-mini');
         const desenhar = () => {
-          mini.innerHTML = fotos.map((ft, i) => `<div class="foto" style="width:90px"><img src="${esc(ft.url)}" alt=""><button type="button" data-tirar="${i}">Remover</button></div>`).join('');
+          mini.innerHTML = fotos.map((ft, i) => `<div class="foto"><img src="${esc(ft.url)}" alt=""><button type="button" data-tirar="${i}">Remover</button></div>`).join('');
           mini.querySelectorAll('[data-tirar]').forEach((b) => b.addEventListener('click', () => { fotos.splice(Number(b.dataset.tirar), 1); desenhar(); }));
         };
         desenhar();
         document.getElementById('pc-fotos').addEventListener('change', async (ev) => {
           const uid = estado.sessao.user.id;
-          for (const arq of Array.from(ev.target.files || [])) {
+          for (let arq of Array.from(ev.target.files || [])) {
+            try { arq = await App.prepararImagem(arq); } catch (e) { erro(e); continue; }
             if (arq.size > 8 * 1024 * 1024) { toast(`"${arq.name}" passa de 8 MB.`, true); continue; }
             const ext = (arq.name.split('.').pop() || 'jpg').toLowerCase();
             const path = `${uid}/pecas/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${ext}`;
@@ -167,6 +171,15 @@
           document.getElementById('pc-margem').innerHTML = pv ? `Lucro por peça, tirando taxa e imposto: <strong>${moeda(lucro)}</strong>${pv ? ` (${numero((lucro / pv) * 100, 1)}%)` : ''}${lucro < 0 ? ' · <span style="color:var(--perigo)">prejuízo</span>' : ''}` : 'Preencha o preço para ver o lucro por peça.';
         };
         form.addEventListener('input', margem); form.addEventListener('change', margem); margem();
+        const rem = document.getElementById('pc-remover');
+        if (rem) rem.addEventListener('click', async () => {
+          if (!confirm(`Remover "${nomeCompleto(p)}" das peças prontas?`)) return;
+          const r = await sb.from('pecas').update({ ativo: false }).eq('id', p.id);
+          if (r.error) return erro(r.error);
+          form.closest('.fundo-modal').remove();
+          toast('Peça removida.');
+          aoSalvar && aoSalvar();
+        });
       },
       aoSalvar: async (d) => {
         const t = (k) => (d.get(k) || '').trim() || null;
@@ -178,7 +191,12 @@
         const dados = { nome: t('nome'), categoria_id: t('categoria_id'), variacao: t('variacao'), descricao: t('descricao'), preco_venda: valorNum(d.get('preco_venda')) || 0, custo_unitario: valorNum(d.get('custo_unitario')) || 0, estoque_minimo: valorNum(d.get('estoque_minimo')) || 0, fotos, ...promo };
         if (!dados.nome) throw new Error('Informe o nome da peça.');
         if (p.projeto_id && !p.id) dados.projeto_id = p.projeto_id;
-        if (p.id) { const r = await sb.from('pecas').update(dados).eq('id', p.id); if (r.error) throw r.error; }
+        if (p.id) {
+          const r = await sb.from('pecas').update(dados).eq('id', p.id); if (r.error) throw r.error;
+          const nova = Math.round(valorNum(d.get('quantidade')));
+          const dif = Number.isFinite(nova) ? nova - Math.round(Number(p.quantidade) || 0) : 0;
+          if (dif) { const m = await sb.from('movimentos_pecas').insert({ peca_id: p.id, tipo: 'ajuste', quantidade: dif, observacao: 'Ajuste na edição da peça' }); if (m.error) throw m.error; }
+        }
         else {
           const r = await sb.from('pecas').insert(dados).select('id').single();
           if (r.error) throw r.error;
@@ -233,7 +251,7 @@
           ${campo('Preço por peça', `<div class="com-sufixo"><input type="number" step="any" name="valor" value="${precoEfetivo(p) || ''}"><span>R$</span></div>`, temPromo(p) ? `Preço promocional (cheio: ${moeda(p.preco_venda)}).` : '', 'Já vem com o preço cadastrado.')}
           ${campo('Cliente', `<select name="cliente_id"><option value="">Consumidor final</option>${opcoesLista(clientes || [], null)}</select>`)}
         </div>
-        <div style="margin-top:12px">${blocoDesconto('pct', '', 'Desconto nesta venda')}</div>
+        <div style="margin-top:12px">${blocoDesconto('valor', '', 'Desconto nesta venda')}</div>
         <label style="display:flex;gap:8px;align-items:center;margin-top:14px"><input type="checkbox" name="recebido" checked> Já recebi o pagamento</label>
         <div class="grade g3" style="margin-top:10px" id="bloco-pag">
           ${campo('Forma', `<select name="forma">${opcoes(FORMAS, 'pix')}</select>`)}

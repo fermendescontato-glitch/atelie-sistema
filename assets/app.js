@@ -58,6 +58,48 @@
 
   function erro(e) { console.error(e); toast(traduzErro(e), true); }
 
+  /* Fotos: aceita HEIC (iPhone) convertendo para JPEG e reduz fotos muito grandes */
+  const ACEITA_IMG = 'image/*,.heic,.heif';
+  const ehHeic = (f) => /image\/hei[cf]/i.test(f.type) || /\.hei[cf]$/i.test(f.name || '');
+  let carregandoHeic = null;
+  function carregarHeic() {
+    if (window.heic2any) return Promise.resolve();
+    if (!carregandoHeic) carregandoHeic = new Promise((ok, falha) => {
+      const sc = document.createElement('script'); sc.src = 'vendor/heic2any.min.js'; sc.onload = ok;
+      sc.onerror = () => { carregandoHeic = null; falha(new Error('Não consegui carregar o conversor de fotos HEIC.')); };
+      document.head.appendChild(sc);
+    });
+    return carregandoHeic;
+  }
+  async function prepararImagem(arquivo, max = 2400) {
+    if (!arquivo) return arquivo;
+    const base = (arquivo.name || 'foto').replace(/\.[^.]+$/, '');
+    let f = arquivo;
+    if (ehHeic(arquivo)) {
+      toast('Convertendo foto do iPhone...');
+      await carregarHeic();
+      let blob;
+      try { blob = await window.heic2any({ blob: arquivo, toType: 'image/jpeg', quality: 0.9 }); }
+      catch (_) { throw new Error(`Não consegui converter "${arquivo.name}". Tente exportar a foto como JPEG.`); }
+      if (Array.isArray(blob)) blob = blob[0];
+      f = new File([blob], base + '.jpg', { type: 'image/jpeg' });
+    }
+    // Reduz só JPEG grande (PNG e SVG ficam como estão, por causa do fundo transparente)
+    if (/image\/jpe?g/i.test(f.type) && f.size > 1.5 * 1024 * 1024) {
+      try {
+        const url = URL.createObjectURL(f);
+        const img = await new Promise((ok, falha) => { const i = new Image(); i.onload = () => ok(i); i.onerror = falha; i.src = url; });
+        const k = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.88));
+        if (blob && blob.size < f.size) f = new File([blob], base + '.jpg', { type: 'image/jpeg' });
+      } catch (_) { /* fica com o original */ }
+    }
+    return f;
+  }
+
   /* Janela (modal) com formulário */
   function abrirModal({ titulo, corpo, textoSalvar = 'Salvar', aoSalvar, aoAbrir }) {
     const fundo = document.createElement('div');
@@ -287,7 +329,7 @@
             <div class="campo"><label>Logo</label>
               <div style="display:flex;gap:14px;align-items:center">
                 <div class="logo-preview">${p.logo_url ? `<img src="${esc(p.logo_url)}" alt="Logo atual">` : '<span>Sem logo</span>'}</div>
-                <div><input type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp" id="arq-logo" class="sr-only">
+                <div><input type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp,image/heic,image/heif,.heic,.heif" id="arq-logo" class="sr-only">
                 <label for="arq-logo" class="botao sec peq">Enviar logo</label>
                 <div class="ajuda" style="margin-top:6px;font-size:12px;color:var(--texto-2)">PNG com fundo transparente fica melhor.</div></div>
               </div>
@@ -295,7 +337,7 @@
             <div class="campo"><label>Assinatura (opcional)</label>
               <div style="display:flex;gap:14px;align-items:center">
                 <div class="logo-preview">${p.assinatura_url ? `<img src="${esc(p.assinatura_url)}" alt="Assinatura atual">` : '<span>Sem assinatura</span>'}</div>
-                <div><input type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp" id="arq-assinatura" class="sr-only">
+                <div><input type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp,image/heic,image/heif,.heic,.heif" id="arq-assinatura" class="sr-only">
                 <label for="arq-assinatura" class="botao sec peq">Enviar assinatura</label></div>
               </div>
             </div>
@@ -363,7 +405,7 @@
           <div class="grade g3">
             ${['capa_url:Foto da capa:Foto de uma peça sua. O logo fica por cima, no centro.', 'foto_apresentacao_url:Sua foto:Aparece no topo da página de apresentação.', 'foto_projetos_url:Foto da página de projetos:Faixa vertical ao lado do título "projetos realizados".'].map((x) => { const [k, rot, info] = x.split(':'); return `<div class="campo"><label>${esc(rot)}${dica(info)}</label>
               <div style="display:flex;gap:12px;align-items:center"><div class="logo-preview" style="background:var(--creme-2)">${p[k] ? `<img src="${esc(p[k])}" alt="" style="max-width:100%;max-height:100%;object-fit:cover">` : '<span style="color:var(--texto-2)">Sem foto</span>'}</div>
-              <div><input type="file" accept="image/png,image/jpeg,image/webp" id="arq-${k}" data-img-campo="${k}" class="sr-only"><label for="arq-${k}" class="botao sec peq">Enviar</label></div></div></div>`; }).join('')}
+              <div><input type="file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif" id="arq-${k}" data-img-campo="${k}" class="sr-only"><label for="arq-${k}" class="botao sec peq">Enviar</label></div></div></div>`; }).join('')}
           </div>
           <div class="grade g2" style="margin-top:16px">
             ${campo('Título da apresentação', entrada('apresentacao_titulo', p.apresentacao_titulo, 'placeholder="Olá, eu sou a Nathália,"'), '', 'Primeira linha, em negrito. Vazio: usa "Olá, eu sou a" + seu primeiro nome.')}
@@ -390,7 +432,7 @@
 
       <section class="card">
         <h2>Projetos realizados</h2><p class="sub">Fotos que aparecem na proposta, na página de portfólio.</p>
-        <input type="file" accept="image/png,image/jpeg,image/webp" id="arq-fotos" multiple class="sr-only">
+        <input type="file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif" id="arq-fotos" multiple class="sr-only">
         <label for="arq-fotos" class="botao sec peq">Adicionar fotos</label>
         <div class="fotos">
           ${(fotos || []).map((f) => `<div class="foto"><img src="${esc(f.foto_url)}" alt="${esc(f.legenda || 'Projeto realizado')}"><button type="button" data-remover-foto="${f.id}" aria-label="Remover foto">Remover</button></div>`).join('') || '<div class="ajuda" style="grid-column:1/-1;color:var(--texto-2)">Nenhuma foto ainda.</div>'}
@@ -445,6 +487,7 @@
 
     const enviarImagem = async (arquivo, pasta, campoPerfil) => {
       if (!arquivo) return;
+      try { arquivo = await prepararImagem(arquivo); } catch (e) { return erro(e); }
       if (arquivo.size > 8 * 1024 * 1024) { toast('A imagem precisa ter até 8 MB.', true); return; }
       const ext = (arquivo.name.split('.').pop() || 'png').toLowerCase();
       const caminho = `${p.id}/${campoPerfil}-${Date.now()}.${ext}`;
@@ -466,7 +509,8 @@
       if (!arquivos.length) return;
       toast('Enviando fotos...');
       let ordem = (fotos || []).length;
-      for (const arq of arquivos) {
+      for (let arq of arquivos) {
+        try { arq = await prepararImagem(arq); } catch (e) { erro(e); continue; }
         if (arq.size > 8 * 1024 * 1024) { toast(`"${arq.name}" passa de 8 MB e foi ignorada.`, true); continue; }
         const ext = (arq.name.split('.').pop() || 'jpg').toLowerCase();
         const caminho = `${p.id}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${ext}`;
@@ -1006,7 +1050,7 @@
   /* ---------------------------------------------------------------
      Compartilhado com os outros módulos (projetos, propostas, assistente)
      --------------------------------------------------------------- */
-  Object.assign(App, { sb, estado, cfg, esc, moeda, numero, valorNum, toast, erro, traduzErro, abrirModal, campo, dica, entrada, numeroCom, opcoes, opcoesLista, area, ehAdmin, ehMeu, nomeTipo, telaShell, formCliente, formMaterial, opcaoAdicionar, nomeMaterial, TIPOS_TRAMA, MODELOS, FAMILIAS });
+  Object.assign(App, { prepararImagem, ACEITA_IMG, sb, estado, cfg, esc, moeda, numero, valorNum, toast, erro, traduzErro, abrirModal, campo, dica, entrada, numeroCom, opcoes, opcoesLista, area, ehAdmin, ehMeu, nomeTipo, telaShell, formCliente, formMaterial, opcaoAdicionar, nomeMaterial, TIPOS_TRAMA, MODELOS, FAMILIAS });
 
   /* ---------------------------------------------------------------
      Inicialização

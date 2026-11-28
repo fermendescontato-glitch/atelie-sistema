@@ -196,6 +196,7 @@
   }
 
   async function reduzirImagem(arquivo) {
+    arquivo = await App.prepararImagem(arquivo);
     const url = URL.createObjectURL(arquivo);
     const img = await new Promise((ok, falha) => { const i = new Image(); i.onload = () => ok(i); i.onerror = falha; i.src = url; });
     const max = 1024, f = Math.min(1, max / Math.max(img.width, img.height));
@@ -236,7 +237,7 @@
       const blocos = Array.isArray(m.content) ? m.content : [{ type: 'text', text: m.content }];
       blocos.forEach((b) => {
         if (m.role === 'user' && b.type === 'text') out.push(`<div class="bolha eu">${esc(b.text)}</div>`);
-        if (m.role === 'user' && b.type === 'image' && b.source) out.push(`<div class="bolha eu"><img src="data:${b.source.media_type};base64,${b.source.data}" style="max-width:220px;border-radius:8px"></div>`);
+        if (m.role === 'user' && b.type === 'image' && b.source) out.push(`<div class="bolha eu"><img src="data:${b.source.media_type};base64,${b.source.data}" class="foto-chat" alt="Foto enviada"></div>`);
         if (m.role === 'user' && b.type === 'tool_result') {
           let r = null; try { r = JSON.parse(b.content); } catch (_) { /* texto */ }
           if (r && r.respostas) out.push(`<div class="bolha eu">${Object.entries(r.respostas).filter(([, v]) => v !== '' && v !== null).map(([k, v]) => `${esc(k.replace(/_/g, ' '))}: <strong>${esc(v)}</strong>`).join('<br>')}${r.observacao ? '<br>' + esc(r.observacao) : ''}</div>`);
@@ -311,7 +312,7 @@
           <div id="chat" aria-live="polite"></div>
           <div id="anexos" class="miniaturas"></div>
           <div class="entrada-chat">
-            <input type="file" id="arq-chat" accept="image/*" multiple class="sr-only"><label for="arq-chat" class="botao sec" title="Anexar foto">Foto</label>
+            <input type="file" id="arq-chat" accept="image/*,.heic,.heif" multiple class="sr-only"><label for="arq-chat" class="botao sec" title="Anexar foto">Foto</label>
             <textarea id="txt-chat" placeholder="Escreva aqui... (Enter envia, Shift+Enter quebra linha)"></textarea>
             <button type="button" class="botao" id="bt-enviar">Enviar</button>
           </div>
@@ -328,7 +329,7 @@
     txt.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); mandar(); } });
     document.getElementById('arq-chat').addEventListener('change', async (ev) => {
       for (const f of Array.from(ev.target.files || []).slice(0, 3)) {
-        try { anexos.push(await reduzirImagem(f)); } catch (_) { toast('Não consegui abrir a imagem.', true); }
+        try { anexos.push(await reduzirImagem(f)); } catch (e) { toast(e && e.message && /HEIC|converter/.test(e.message) ? e.message : 'Não consegui abrir a imagem.', true); }
       }
       ev.target.value = '';
       document.getElementById('anexos').innerHTML = anexos.map((a) => `<div class="foto"><img src="data:image/jpeg;base64,${a.source.data}"></div>`).join('');
