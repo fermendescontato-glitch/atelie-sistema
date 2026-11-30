@@ -14,6 +14,7 @@
   const hojeISO = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
   const fotoDe = (p) => ((p.fotos || [])[0] || {}).url || '';
+  const noCarrinho = (id) => App.carrinho.itens().filter((i) => i.peca_id === id).reduce((s, i) => s + Number(i.quantidade || 0), 0);
   const nomeCompleto = (p) => p.nome + (p.variacao ? ' · ' + p.variacao : '');
   const temPromo = (p) => Number(p.preco_promocional) > 0 && Number(p.preco_promocional) < Number(p.preco_venda);
   const precoEfetivo = (p) => (temPromo(p) ? Number(p.preco_promocional) : Number(p.preco_venda || 0));
@@ -81,7 +82,7 @@
             <div class="peca-linha"><span class="peca-preco">${temPromo(p) ? `${moeda(p.preco_promocional)} <s style="font-size:13px;font-weight:400;color:var(--texto-2)">${moeda(p.preco_venda)}</s> <span class="selo status-pendente">-${numero((1 - p.preco_promocional / p.preco_venda) * 100, 0)}%</span>` : moeda(p.preco_venda)}</span><span>${numero(q, 0)} em estoque ${selo}</span></div>
           </div>
           <div class="peca-acoes">
-            <button type="button" class="botao peq" data-vender="${p.id}" ${q <= 0 ? 'disabled' : ''}>Vender</button>
+            <button type="button" class="botao peq" data-vender="${p.id}" ${q <= 0 ? 'disabled' : ''}>${noCarrinho(p.id) ? `Vender +1 <span style="opacity:.8;font-weight:400">(${noCarrinho(p.id)} no carrinho)</span>` : 'Vender'}</button>
             <button type="button" class="botao sec peq" data-entrada="${p.id}">+ Entrada</button>
             <button type="button" class="botao texto peq" data-editar="${p.id}">Editar</button>
             <button type="button" class="botao texto peq" data-duplicar="${p.id}">Duplicar</button>
@@ -240,51 +241,12 @@
   }
 
   /* ---------------- Vender ---------------- */
-  /* ---------------- Vender: a peça vai para o carrinho ----------------
-     Na feira a cliente leva várias peças: cada "Vender" soma no carrinho e o
-     pagamento (com desconto e mais de uma forma) é feito uma vez só, em Nova venda. */
+  /* ---------------- Vender: um clique põe a peça no carrinho ----------------
+     Preço, quantidade, desconto e pagamento ficam todos na tela de pagamento. */
   function venderPeca(p, aoSalvar) {
-    const noCarrinho = App.carrinho.itens().filter((i) => i.peca_id === p.id).reduce((s, i) => s + Number(i.quantidade || 0), 0);
-    abrirModal({
-      titulo: 'Vender',
-      textoSalvar: 'Ir para o pagamento',
-      corpo: `<p style="margin:0 0 12px"><strong>${esc(nomeCompleto(p))}</strong> · ${numero(p.quantidade, 0)} em estoque${noCarrinho ? ` · ${numero(noCarrinho, 0)} já no carrinho` : ''}</p>
-        <div class="grade g2">
-          ${campo('Quantidade', `<input type="number" step="1" min="1" name="quantidade" value="1">`)}
-          ${campo('Preço por peça', `<div class="com-sufixo"><input type="number" step="any" name="valor" value="${precoEfetivo(p) || ''}"><span>R$</span></div>`, temPromo(p) ? `Preço promocional (cheio: ${moeda(p.preco_venda)}).` : '', 'Já vem com o preço cadastrado.')}
-        </div>
-        <div style="margin-top:12px">${blocoDesconto('valor', '', 'Desconto nesta peça')}</div>
-        <div class="calculo" id="calc-venda" style="margin-top:12px"></div>
-        <p class="ajuda" style="margin:10px 0 0;color:var(--texto-2);font-size:13px">A cliente vai levar mais alguma coisa? Use <strong>Adicionar e escolher mais</strong>. A forma de pagamento (e o desconto na venda toda) fica no passo seguinte.</p>`,
-      aoAbrir: (form) => {
-        const acoes = form.querySelector('.acoes');
-        const mais = document.createElement('button');
-        mais.type = 'submit'; mais.className = 'botao sec'; mais.textContent = 'Adicionar e escolher mais';
-        mais.addEventListener('click', () => { form.dataset.acao = 'mais'; });
-        form.querySelector('[type=submit]').addEventListener('click', () => { form.dataset.acao = 'pagar'; });
-        acoes.insertBefore(mais, acoes.lastElementChild);
-        const att = () => {
-          const base = valorNum(form.valor.value) || 0;
-          form.querySelector('[data-sufixo-desc]').textContent = form.desconto_tipo.value === 'pct' ? '%' : 'R$';
-          const cd = calcDesconto(base, form.desconto_tipo.value, valorNum(form.desconto_valor.value));
-          form.querySelector('[data-calc-desc]').innerHTML = textoDesconto(base, cd) + (cd.rs ? ' por peça' : '');
-          const q = Math.max(1, Math.round(valorNum(form.quantidade.value) || 1)), v = cd.rs <= base ? cd.final : base;
-          const aviso = q + noCarrinho > Number(p.quantidade) ? `<br><span style="color:var(--perigo)">Você tem só ${numero(p.quantidade, 0)} em estoque.</span>` : '';
-          document.getElementById('calc-venda').innerHTML = `${numero(q, 0)} × ${moeda(v)} = <strong>${moeda(q * v)}</strong>${aviso}`;
-        };
-        form.addEventListener('input', att); form.addEventListener('change', att); att();
-      },
-      aoSalvar: async (d, form) => {
-        const q = Math.max(1, Math.round(valorNum(d.get('quantidade')) || 1));
-        const base = valorNum(d.get('valor')) || 0;
-        const cd = calcDesconto(base, d.get('desconto_tipo'), valorNum(d.get('desconto_valor')));
-        if (cd.rs > base) throw new Error('O desconto é maior que o preço.');
-        App.carrinho.adicionar({ peca_id: p.id, descricao: nomeCompleto(p), quantidade: q, valor_unitario: cd.final, estoque: Number(p.quantidade) || 0 });
-        if (form.dataset.acao === 'mais') { toast(`${nomeCompleto(p)} no carrinho.`); aoSalvar && aoSalvar(); return; }
-        App.carrinho.origem = 'pecas';
-        location.hash = '#/venda/nova';
-      }
-    });
+    App.carrinho.adicionar({ peca_id: p.id, descricao: nomeCompleto(p), quantidade: 1, valor_unitario: precoEfetivo(p) });
+    toast(`${nomeCompleto(p)} no carrinho.`);
+    aoSalvar && aoSalvar();
   }
 
   /* Barra do carrinho, no pé da página de peças */

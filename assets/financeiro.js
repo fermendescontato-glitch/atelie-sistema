@@ -179,7 +179,7 @@
     const [cli, pj, pc] = await Promise.all([
       sb.from('clientes').select('id, nome').eq('ativo', true).order('nome'),
       sb.from('projetos').select('id, nome, precificacoes(preco_final)').not('status', 'in', '(arquivado,em_criacao)').order('atualizado_em', { ascending: false }),
-      sb.from('pecas').select('id, nome, variacao, preco_venda, preco_promocional, quantidade').eq('ativo', true).order('nome')
+      sb.from('pecas').select('id, nome, variacao, preco_venda, preco_promocional, quantidade, fotos').eq('ativo', true).order('nome')
     ]);
     const clientes = cli.data || [], projetos = pj.data || [];
     estado.pecasVenda = pc.data || [];
@@ -393,28 +393,28 @@
           <button type="button" class="botao" id="bt-registrar">Registrar venda</button></div></div>
       <section class="card">
         <h2>Peças</h2>
-        <div id="ck-itens"></div>
+        <div id="ck-itens" class="pecas-grade ck-grade" style="margin-top:12px"></div>
         <div class="add-comp">
-          <select id="add-peca" style="min-width:220px;border:1px solid #cfc4b2;border-radius:8px;padding:8px 10px"><option value="">+ Peça do estoque...</option>${(estado.pecasVenda || []).map((x) => `<option value="${x.id}">${esc(x.nome + (x.variacao ? ' · ' + x.variacao : ''))} (${numero(x.quantidade, 0)})</option>`).join('')}</select>
           <select id="add-proj" style="min-width:220px;border:1px solid #cfc4b2;border-radius:8px;padding:8px 10px"><option value="">+ Projeto sob medida...</option>${projetos.map((x) => `<option value="${x.id}">${esc(x.nome)}</option>`).join('')}</select>
           <button type="button" class="botao texto peq" id="add-item">+ Item avulso</button>
         </div>
       </section>
       <section class="card">
-        <h2>Cliente e desconto</h2>
+        <h2>Cliente</h2>
         <div class="grade g3" style="margin-top:12px">
           ${campo('Cliente', `<select id="v-cli"><option value="">Consumidor final</option>${opcoesLista(clientes, v.cliente_id)}<option value="__novo_cli">+ Cadastrar cliente novo...</option></select>`)}
           ${campo('Data da venda', `<input type="date" id="v-data" value="${esc(v.data)}">`)}
           ${campo('Descrição (opcional)', `<input id="v-desc" value="${esc(v.descricao)}" placeholder="Ex.: Feira de domingo">`)}
         </div>
-        <div class="grade g3" style="margin-top:12px">
-          ${campo('Desconto na venda em', `<select id="d-tipo">${opcoes({ valor: 'R$ (valor)', pct: '% (porcentagem)' }, ed.desconto.tipo)}</select>`)}
-          ${campo('Desconto', `<div class="com-sufixo"><input type="number" step="any" min="0" id="d-valor" value="${ed.desconto.valor || ''}"><span id="d-suf">${ed.desconto.tipo === 'pct' ? '%' : 'R$'}</span></div>`)}
-          <div class="calculo" id="d-calc" style="align-self:end"></div>
-        </div>
       </section>
       <section class="card">
-        <h2>Pagamento</h2><p class="sub">Pode dividir em mais de uma forma: parte no dinheiro e parte no crédito, ou parte agora e o resto a receber.</p>
+        <h2>Pagamento</h2>
+        <div class="grade g3" style="margin-top:12px">
+          ${campo('Desconto em', `<select id="d-tipo">${opcoes({ valor: 'R$ (valor)', pct: '% (porcentagem)' }, ed.desconto.tipo)}</select>`)}
+          ${campo('Desconto na compra', `<div class="com-sufixo"><input type="number" step="any" min="0" id="d-valor" value="${ed.desconto.valor || ''}"><span id="d-suf">${ed.desconto.tipo === 'pct' ? '%' : 'R$'}</span></div>`)}
+          <div class="calculo" id="d-calc" style="align-self:end"></div>
+        </div>
+        <p class="sub" style="margin-top:16px">Pode dividir em mais de uma forma: parte no dinheiro e parte no crédito, ou parte agora e o resto a receber.</p>
         <div id="ck-pags"></div>
         <div class="add-comp">
           <button type="button" class="botao sec peq" id="add-pag">+ Outra forma de pagamento</button>
@@ -451,24 +451,89 @@
         ${Math.abs(dif) > 0.009 ? `<div style="background:#fbe3d6"><div class="rot">${dif > 0 ? 'Falta distribuir' : 'Passou do total'}</div><div class="val" style="color:var(--perigo)">${moeda(Math.abs(dif))}</div></div>` : ''}`;
     };
 
+    const pecaDe = (id) => (estado.pecasVenda || []).find((x) => x.id === id);
+    const fotoPeca = (pc) => (pc && ((pc.fotos || [])[0] || {}).url) || '';
+    const promoDe = (pc) => pc && Number(pc.preco_promocional) > 0 && Number(pc.preco_promocional) < Number(pc.preco_venda);
+    const precoPeca = (pc) => (promoDe(pc) ? Number(pc.preco_promocional) : Number(pc.preco_venda)) || 0;
+    const precoHtml = (pc, valor) => {
+      if (promoDe(pc) && Number(valor) === Number(pc.preco_promocional))
+        return `${moeda(valor)} <s style="font-size:13px;font-weight:400;color:var(--texto-2)">${moeda(pc.preco_venda)}</s> <span class="selo status-pendente">-${numero((1 - pc.preco_promocional / pc.preco_venda) * 100, 0)}%</span>`;
+      return moeda(valor);
+    };
     const desenharItens = () => {
-      caixaItens.innerHTML = ed.itens.length ? ed.itens.map((it, i) => {
-        const est = estoqueDe(it);
-        return `<div class="grade g4" style="align-items:end;margin-top:10px" data-i="${i}">
-        ${campo(i === 0 ? 'Peça' : '', `<input data-it="descricao" value="${esc(it.descricao)}" placeholder="Ex.: Hang plant médio">`, '', '')}
-        ${campo(i === 0 ? 'Quantidade' : '', `<input type="number" step="1" min="1" data-it="quantidade" value="${it.quantidade ?? 1}">`)}
-        ${campo(i === 0 ? 'Valor unitário' : '', `<div class="com-sufixo"><input type="number" step="any" data-it="valor_unitario" value="${it.valor_unitario ?? ''}"><span>R$</span></div>`)}
-        <div style="display:flex;align-items:center;gap:8px;padding-bottom:8px"><strong data-linha>${moeda(Number(it.quantidade || 0) * Number(it.valor_unitario || 0))}</strong><button type="button" class="botao texto peq" data-tirar-item>Remover</button></div>
-        ${est !== null && Number(it.quantidade) > est ? `<div style="grid-column:1/-1;color:var(--perigo);font-size:13px">Só ${numero(est, 0)} em estoque.</div>` : ''}</div>`;
-      }).join('') : '<p class="ajuda" style="color:var(--texto-2)">Nenhuma peça ainda. Escolha abaixo ou pelo Vender das peças prontas.</p>';
-      caixaItens.querySelectorAll('[data-i]').forEach((row) => {
-        const it = ed.itens[Number(row.dataset.i)];
-        row.querySelectorAll('[data-it]').forEach((el) => el.addEventListener('input', () => {
-          it[el.dataset.it] = el.type === 'number' ? valorNum(el.value) : el.value;
-          row.querySelector('[data-linha]').textContent = moeda(Number(it.quantidade || 0) * Number(it.valor_unitario || 0));
-          resumo();
-        }));
-        row.querySelector('[data-tirar-item]').addEventListener('click', () => { ed.itens.splice(Number(row.dataset.i), 1); desenharItens(); resumo(); });
+      caixaItens.innerHTML = ed.itens.map((it, i) => {
+        const pc = it.peca_id ? pecaDe(it.peca_id) : null;
+        const est = pc ? Number(pc.quantidade) : null;
+        const linha = Number(it.quantidade || 0) * Number(it.valor_unitario || 0);
+        const passo = `<div class="ck-qtd"><button type="button" data-menos aria-label="Menos uma">−</button><input type="number" min="1" step="1" data-it="quantidade" value="${it.quantidade ?? 1}" aria-label="Quantidade"><button type="button" data-mais aria-label="Mais uma">+</button></div>`;
+        if (pc) return `<article class="peca-card" data-i="${i}">
+            <div class="peca-foto">${fotoPeca(pc) ? `<img src="${esc(fotoPeca(pc))}" alt="${esc(pc.nome)}">` : '<span>Sem foto</span>'}</div>
+            <div class="peca-info">
+              <strong>${esc(pc.nome)}</strong><span class="peca-sub">${esc(pc.variacao || ' ')}</span>
+              <span class="peca-preco">${precoHtml(pc, it.valor_unitario)}</span>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px">${passo}<strong data-linha>${moeda(linha)}</strong></div>
+              ${est !== null && Number(it.quantidade) > est ? `<span style="color:var(--perigo);font-size:13px">Só ${numero(est, 0)} em estoque.</span>` : `<span class="peca-sub">${numero(est, 0)} em estoque</span>`}
+            </div>
+            <div class="peca-acoes"><button type="button" class="botao texto peq" data-tirar-item>Remover</button></div>
+          </article>`;
+        return `<article class="peca-card" data-i="${i}">
+            <div class="peca-foto"><span>${it.projeto_id ? 'Sob medida' : 'Item avulso'}</span></div>
+            <div class="peca-info" style="gap:8px">
+              <input data-it="descricao" value="${esc(it.descricao)}" placeholder="O que foi vendido" aria-label="Descrição" class="ck-campo">
+              <div class="com-sufixo"><input type="number" step="any" data-it="valor_unitario" value="${it.valor_unitario ?? ''}" aria-label="Valor unitário" class="ck-campo"><span>R$</span></div>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">${passo}<strong data-linha>${moeda(linha)}</strong></div>
+            </div>
+            <div class="peca-acoes"><button type="button" class="botao texto peq" data-tirar-item>Remover</button></div>
+          </article>`;
+      }).join('') + `<button type="button" class="ck-adicionar" id="ck-add-peca"><span>+</span>Adicionar peça</button>`;
+      caixaItens.querySelectorAll('[data-i]').forEach((card) => {
+        const it = ed.itens[Number(card.dataset.i)];
+        const atLinha = () => { card.querySelector('[data-linha]').textContent = moeda(Number(it.quantidade || 0) * Number(it.valor_unitario || 0)); resumo(); };
+        card.querySelectorAll('[data-it]').forEach((el) => el.addEventListener('input', () => { it[el.dataset.it] = el.type === 'number' ? valorNum(el.value) : el.value; atLinha(); }));
+        const qtd = card.querySelector('[data-it=quantidade]');
+        card.querySelector('[data-menos]').addEventListener('click', () => { it.quantidade = Math.max(1, Number(it.quantidade || 1) - 1); qtd.value = it.quantidade; salvarCarrinho(); desenharItens(); resumo(); });
+        card.querySelector('[data-mais]').addEventListener('click', () => { it.quantidade = Number(it.quantidade || 0) + 1; qtd.value = it.quantidade; salvarCarrinho(); desenharItens(); resumo(); });
+        card.querySelector('[data-tirar-item]').addEventListener('click', () => { ed.itens.splice(Number(card.dataset.i), 1); salvarCarrinho(); desenharItens(); resumo(); });
+      });
+      document.getElementById('ck-add-peca').addEventListener('click', escolherPecas);
+    };
+    // o carrinho acompanha o que está na tela, para não perder nada se sair e voltar
+    const salvarCarrinho = () => App.carrinho.salvar(ed.itens.filter((i) => i.peca_id));
+    const adicionarPeca = (pc) => {
+      const igual = ed.itens.find((i) => i.peca_id === pc.id);
+      if (igual) igual.quantidade = Number(igual.quantidade || 0) + 1;
+      else ed.itens.push({ peca_id: pc.id, descricao: pc.nome + (pc.variacao ? ' · ' + pc.variacao : ''), quantidade: 1, valor_unitario: precoPeca(pc) });
+      salvarCarrinho();
+    };
+    const escolherPecas = () => {
+      const lista = estado.pecasVenda || [];
+      const qtdNa = (id) => ed.itens.filter((i) => i.peca_id === id).reduce((s, i) => s + Number(i.quantidade || 0), 0);
+      const cards = (filtro) => lista.filter((pc) => !filtro || (pc.nome + ' ' + (pc.variacao || '')).toLowerCase().includes(filtro)).map((pc) => `
+        <button type="button" class="peca-card ck-escolha" data-escolher="${pc.id}" ${Number(pc.quantidade) <= 0 ? 'data-sem="1"' : ''}>
+          <div class="peca-foto">${fotoPeca(pc) ? `<img src="${esc(fotoPeca(pc))}" alt="">` : '<span>Sem foto</span>'}</div>
+          <div class="peca-info"><strong>${esc(pc.nome)}</strong><span class="peca-sub">${esc(pc.variacao || ' ')}</span>
+            <span class="peca-preco">${precoHtml(pc, precoPeca(pc))}</span>
+            <span class="peca-sub">${numero(pc.quantidade, 0)} em estoque${qtdNa(pc.id) ? ` · <strong style="color:var(--terracota)" data-na>${qtdNa(pc.id)} na venda</strong>` : ''}</span></div>
+        </button>`).join('') || '<p class="ajuda">Nenhuma peça encontrada.</p>';
+      abrirModal({
+        titulo: 'Adicionar peças',
+        textoSalvar: 'Pronto',
+        corpo: `<div class="campo" style="margin-bottom:12px"><input id="ck-busca" placeholder="Buscar peça" aria-label="Buscar peça"></div>
+          <p class="ajuda" style="margin:0 0 10px;color:var(--texto-2);font-size:13px">Clique na peça para somar 1. Pode clicar em várias.</p>
+          <div class="pecas-grade ck-escolher" id="ck-lista">${cards('')}</div>`,
+        aoAbrir: (form) => {
+          form.closest('.fundo-modal').classList.add('modal-largo');
+          const ligar = () => form.querySelectorAll('[data-escolher]').forEach((b) => b.addEventListener('click', () => {
+            const pc = lista.find((x) => x.id === b.dataset.escolher);
+            adicionarPeca(pc);
+            b.querySelector('.peca-info').lastElementChild.innerHTML = `${numero(pc.quantidade, 0)} em estoque · <strong style="color:var(--terracota)">${qtdNa(pc.id)} na venda</strong>`;
+            b.classList.remove('ck-pulso'); void b.offsetWidth; b.classList.add('ck-pulso');
+            desenharItens(); resumo();
+          }));
+          form.querySelector('#ck-busca').addEventListener('input', (e) => { form.querySelector('#ck-lista').innerHTML = cards(e.target.value.toLowerCase().trim()); ligar(); });
+          ligar();
+        },
+        aoSalvar: async () => {}
       });
     };
 
@@ -525,15 +590,6 @@
     document.getElementById('v-data').addEventListener('input', (e) => { v.data = e.target.value; });
     document.getElementById('v-desc').addEventListener('input', (e) => { v.descricao = e.target.value; });
     document.getElementById('add-item').addEventListener('click', () => { ed.itens.push({ descricao: '', quantidade: 1, valor_unitario: 0 }); desenharItens(); resumo(); });
-    document.getElementById('add-peca').addEventListener('change', (e) => {
-      const p = (estado.pecasVenda || []).find((x) => x.id === e.target.value);
-      if (!p) return;
-      const preco = (Number(p.preco_promocional) > 0 && Number(p.preco_promocional) < Number(p.preco_venda) ? Number(p.preco_promocional) : Number(p.preco_venda)) || 0;
-      const igual = ed.itens.find((i) => i.peca_id === p.id && Number(i.valor_unitario) === preco);
-      if (igual) igual.quantidade = Number(igual.quantidade || 0) + 1;
-      else ed.itens.push({ peca_id: p.id, descricao: p.nome + (p.variacao ? ' · ' + p.variacao : ''), quantidade: 1, valor_unitario: preco });
-      e.target.value = ''; desenharItens(); resumo();
-    });
     document.getElementById('add-proj').addEventListener('change', (e) => {
       const p = projetos.find((x) => x.id === e.target.value);
       if (!p) return;
