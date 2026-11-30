@@ -162,7 +162,7 @@
     const dados = {
       nome: (pj.nome || '').trim() || 'Projeto sem nome', modelo: pj.para_portfolio ? 'catalogo' : 'sob_medida',
       categoria_id: pj.categoria_id || null, cliente_id: pj.para_portfolio ? null : pj.cliente_id || null, para_portfolio: !!pj.para_portfolio,
-      descricao_livre: pj.descricao_livre || null, referencias: pj.referencias || [], horas_trabalho: pr.horas || 0,
+      descricao_livre: pj.descricao_livre || null, referencias: pj.referencias || [], ajustes: pj.ajustes || null, horas_trabalho: pr.horas || 0,
       status: pj.status || 'em_criacao', etapa: pj.etapa || 1, versao: pj.versao || 1, projeto_origem_id: pj.projeto_origem_id || null,
       resumo_calculo: {
         metros_total: calc.metros_total, ganchos_total: calc.ganchos_total, area_m2: calc.area_m2, custo_material: calc.custo_material,
@@ -198,7 +198,7 @@
   function vaoPadrao(ctx) {
     const p = ctx.perfil || {};
     const zz = ctx.tramas.find((t) => t.tipo === 'vao_zigzag');
-    return { tipo: 'vao', descricao: '', material_id: null, trama_id: zz ? zz.id : null, no_id: null, parametros: { telas: 1, esp_min: p.esp_min_padrao ?? 9, esp_max: p.esp_max_padrao ?? 10, margem_cm: p.margem_vao_cm ?? 2.5, ganchos_fornecidos: 'artesa', colocacao: 'artesa' } };
+    return { tipo: 'vao', descricao: '', material_id: null, trama_id: zz ? zz.id : null, no_id: null, parametros: { telas: 1, esp_min: 9, esp_max: 10, margem_cm: 2.5, ponta_cm: p.ponta_cm ?? 20, acabamento_gancho_m: p.acabamento_gancho_m ?? 1, ganchos_fornecidos: 'artesa', colocacao: 'artesa' } };
   }
   App.vaoPadrao = vaoPadrao;
 
@@ -213,7 +213,7 @@
     const ctx = await carregarContexto();
     let ed;
     if (partes[1] === 'novo') {
-      ed = { projeto: { nome: '', status: 'em_criacao', etapa: 1, versao: 1, referencias: [], categoria_id: null, cliente_id: null, para_portfolio: false, descricao_livre: '' }, componentes: [], preco: null };
+      ed = { projeto: { nome: '', status: 'em_criacao', etapa: 1, versao: 1, referencias: [], categoria_id: null, cliente_id: null, para_portfolio: false, descricao_livre: '', ajustes: { sobra_por_fio_cm: 10, arredondar_para: 10 } }, componentes: [], preco: null };
     } else {
       const id = partes[1];
       const [pj, cp, pr] = await Promise.all([
@@ -225,6 +225,9 @@
       if (!pj.data) { area().innerHTML = '<div class="vazio">Projeto não encontrado.</div>'; return; }
       ed = { projeto: pj.data, componentes: (cp.data || []).map(({ tipo, descricao, material_id, trama_id, no_id, parametros }) => ({ tipo, descricao, material_id, trama_id, no_id, parametros: parametros || {} })), preco: pr.data };
     }
+    // Projetos antigos (sem ajustes próprios) continuam com os valores que usavam
+    const pf = estado.perfil || {};
+    ed.projeto.ajustes = Object.assign({ sobra_por_fio_cm: pf.sobra_por_fio_cm ?? 10, arredondar_para: pf.arredondar_para ?? 10 }, ed.projeto.ajustes || {});
     ed.preco = Object.assign(precoPadrao(estado.perfil, familiaDe(ctx, ed.projeto.categoria_id)), ed.preco || {});
     if (ed.preco.horas === undefined || ed.preco.horas === null) ed.preco.horas = ed.projeto.horas_trabalho || 0;
     const concluido = ed.projeto.status !== 'em_criacao';
@@ -244,6 +247,7 @@
 
   function renderEditor(ed, ctx) {
     const pj = ed.projeto;
+    ctx.ajustes = pj.ajustes;
     const concluido = pj.status !== 'em_criacao';
     const cat = ctx.categorias.find((c) => c.id === pj.categoria_id);
     area().innerHTML = `
@@ -436,6 +440,7 @@
   const NOMES_FAMILIA = { bolsa: 'bolsa', colar_mesa: 'colar de mesa', colar: 'colar de pescoço', luminaria: 'luminária', painel: 'painel', hang_plant: 'hang plant', pingente_parede: 'pingente de parede' };
 
   function passoPeca(ed, ctx, corpo) {
+    const aj = ed.projeto.ajustes || {};
     const fam = familiaDe(ctx, ed.projeto.categoria_id);
     const botoes = fam === 'vao' ? ['vao', 'acessorio', 'trecho_sem_trama', 'no', 'corte'] : ['trama', 'trecho_sem_trama', 'no', 'acessorio', 'corte'];
     corpo.innerHTML = `
@@ -445,7 +450,21 @@
         ${NOMES_FAMILIA[fam] ? `<div class="aviso" style="margin-bottom:12px">As perguntas próprias de ${NOMES_FAMILIA[fam]} estão sendo preparadas com base em peças reais. Por enquanto, monte pelas partes: trama, trechos, nós e acessórios.</div>` : ''}
         <div id="lista-comp"></div>
         <div class="add-comp">${botoes.map((k) => `<button type="button" class="botao sec peq" data-add="${k}" title="${esc(TIPOS_COMP[k].ajuda)}">+ ${TIPOS_COMP[k].rotulo}</button>`).join('')}</div>
+      </section>
+      <section class="card">
+        <h2>Ajustes deste projeto</h2><p class="sub">Valem só para este projeto.</p>
+        <div class="grade g3">
+          ${campo('Sobra em cada fio', `<div class="com-sufixo"><input type="number" step="any" min="0" data-aj="sobra_por_fio_cm" value="${aj.sobra_por_fio_cm ?? 10}"><span>cm</span></div>`, '', 'Margem de corte somada no fim de cada fio, para o arremate e para não faltar.')}
+          ${campo('Arredondar na proposta', `<select data-aj="arredondar_para">${opcoes({ 1: 'Não arredondar', 5: 'Para cima, de 5 em 5', 10: 'Para cima, de 10 em 10', 50: 'Para cima, de 50 em 50' }, String(aj.arredondar_para ?? 10))}</select>`, '', 'Na proposta, o material aparece arredondado para cima. Ex.: 44 ganchos viram 50.')}
+        </div>
       </section>`;
+    corpo.querySelectorAll('[data-aj]').forEach((el) => el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => {
+      const v = valorNum(el.value);
+      ed.projeto.ajustes = { ...aj, ...ed.projeto.ajustes, [el.dataset.aj]: v ?? (el.dataset.aj === 'sobra_por_fio_cm' ? 0 : 10) };
+      ctx.ajustes = ed.projeto.ajustes;
+      ed.alterado = true;
+      recalcular(ed, ctx);
+    }));
     desenharComponentes(ed, ctx);
     corpo.querySelectorAll('[data-add]').forEach((b) => b.addEventListener('click', () => {
       const tipo = b.dataset.add;
@@ -466,6 +485,8 @@
     margem: 'Distância do primeiro e do último gancho até a borda (trama zigzag).',
     esp_min: 'Menor distância aceita entre dois ganchos.',
     esp_max: 'Maior distância aceita. O sistema distribui os ganchos sem passar disso.',
+    ponta: 'Corda extra em cada ponta da corda contínua, para dar o nó de fechamento.',
+    acabamento: 'Pedaço de corda usado para esconder cada gancho.',
     gancho: 'Gancho cadastrado na Biblioteca. Escolha para o custo dos ganchos entrar no preço.',
     fornece: 'Se o cliente ou o marceneiro compra os ganchos, eles não entram no seu custo.',
     coloca: 'Se o marceneiro coloca, a proposta avisa que você enviará as medidas e a ficha de furação.',
@@ -520,6 +541,8 @@
             ${forma !== 'quadrado' ? campo('Margem nas pontas', n('margem_cm', p.margem_cm ?? 2.5, 'cm'), '', A.margem) : '<div></div>'}
             ${campo('Espaço mínimo', n('esp_min', p.esp_min ?? 9, 'cm'), '', A.esp_min)}
             ${campo('Espaço máximo', n('esp_max', p.esp_max ?? 10, 'cm'), '', A.esp_max)}
+            ${campo('Sobra por ponta', n('ponta_cm', p.ponta_cm ?? 20, 'cm'), '', A.ponta)}
+            ${campo('Acabamento por gancho', n('acabamento_gancho_m', p.acabamento_gancho_m ?? 1, 'm'), '', A.acabamento)}
           </div>
           <div class="grade g3" style="margin-top:14px">
             ${campo('Gancho', `<select data-k="gancho_material_id"><option value="">Não cobrar ganchos</option>${opcoesLista(acess, p.gancho_material_id, nomeMaterial)}<option value="__material">+ Cadastrar material novo...</option></select>`, '', A.gancho)}
@@ -709,7 +732,7 @@
     const acharMat = (id) => ctx.materiais.find((m) => m.id === id);
     const cortes = [];
     calc.componentes.forEach((r, i) => (r.cortes || []).forEach((k) => cortes.push({ ...k, parte: i + 1 })));
-    const passo = (estado.perfil || {}).arredondar_para;
+    const passo = (ed.projeto.ajustes || {}).arredondar_para ?? (estado.perfil || {}).arredondar_para;
     painel.innerHTML = `
       <div class="card">
         <h3>Material</h3>
@@ -838,7 +861,7 @@
     ]);
     if (pj.error) throw pj.error;
     const comps = (cp.data || []).map((c) => ({ ...c, parametros: c.parametros || {} }));
-    const calc = window.Calc.calcularProjeto(comps, ctx);
+    const calc = window.Calc.calcularProjeto(comps, { ...ctx, ajustes: (pj.data || {}).ajustes || null });
     const c = comps[idx], r = calc.componentes[idx];
     const perfil = estado.perfil || {};
     if (!c || !r || !r.ganchos) return '<div class="folha"><p>Não encontrei o vão deste projeto.</p></div>';

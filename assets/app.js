@@ -58,6 +58,22 @@
 
   function erro(e) { console.error(e); toast(traduzErro(e), true); }
 
+  /* Carrinho de venda (peças prontas). Fica guardado no navegador para não se perder
+     se a página recarregar no meio da feira. */
+  const CHAVE_CARRINHO = 'nodana-carrinho';
+  const carrinho = {
+    origem: null,
+    itens() { try { return JSON.parse(localStorage.getItem(CHAVE_CARRINHO) || '[]'); } catch (_) { return this._mem || []; } },
+    salvar(l) { this._mem = l; try { localStorage.setItem(CHAVE_CARRINHO, JSON.stringify(l)); } catch (_) { /* sem armazenamento */ } },
+    adicionar(it) {
+      const l = this.itens();
+      const igual = l.find((x) => x.peca_id && x.peca_id === it.peca_id && Number(x.valor_unitario) === Number(it.valor_unitario));
+      if (igual) igual.quantidade = Number(igual.quantidade) + Number(it.quantidade); else l.push(it);
+      this.salvar(l);
+    },
+    limpar() { this.salvar([]); }
+  };
+
   /* Fotos: aceita HEIC (iPhone) convertendo para JPEG e reduz fotos muito grandes */
   const ACEITA_IMG = 'image/*,.heic,.heif';
   const ehHeic = (f) => /image\/hei[cf]/i.test(f.type) || /\.hei[cf]$/i.test(f.name || '');
@@ -71,7 +87,40 @@
     });
     return carregandoHeic;
   }
-  async function prepararImagem(arquivo, max = 2400) {
+  // Corta a área vazia em volta do desenho (fundo transparente ou de cor única)
+  async function recortarSobras(arquivo) {
+    if (!arquivo || /svg/i.test(arquivo.type)) return arquivo;
+    const url = URL.createObjectURL(arquivo);
+    try {
+      const img = await new Promise((ok, falha) => { const i = new Image(); i.onload = () => ok(i); i.onerror = falha; i.src = url; });
+      const W = img.naturalWidth, H = img.naturalHeight;
+      if (!W || !H) return arquivo;
+      const c = document.createElement('canvas'); c.width = W; c.height = H;
+      const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+      const d = g.getImageData(0, 0, W, H).data;
+      const px = (x, y) => { const k = (y * W + x) * 4; return [d[k], d[k + 1], d[k + 2], d[k + 3]]; };
+      const cantos = [px(0, 0), px(W - 1, 0), px(0, H - 1), px(W - 1, H - 1)];
+      const transparente = cantos.some((q) => q[3] < 250);
+      const bg = cantos[0];
+      const cheio = transparente ? (q) => q[3] > 16 : (q) => Math.abs(q[0] - bg[0]) + Math.abs(q[1] - bg[1]) + Math.abs(q[2] - bg[2]) > 40;
+      let x0 = W, y0 = H, x1 = -1, y1 = -1;
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        if (cheio(px(x, y))) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      }
+      if (x1 < 0) return arquivo;
+      const folga = Math.round(Math.max(x1 - x0, y1 - y0) * 0.02);
+      x0 = Math.max(0, x0 - folga); y0 = Math.max(0, y0 - folga); x1 = Math.min(W - 1, x1 + folga); y1 = Math.min(H - 1, y1 + folga);
+      const w = x1 - x0 + 1, h = y1 - y0 + 1;
+      if (w * h > 0.95 * W * H) return arquivo;
+      const o = document.createElement('canvas'); o.width = w; o.height = h;
+      o.getContext('2d').drawImage(c, x0, y0, w, h, 0, 0, w, h);
+      const tipo = transparente ? 'image/png' : (arquivo.type || 'image/png');
+      const blob = await new Promise((ok) => o.toBlob(ok, tipo, 0.92));
+      return blob ? new File([blob], (arquivo.name || 'logo').replace(/\.[^.]+$/, '') + (tipo === 'image/png' ? '.png' : '.jpg'), { type: tipo }) : arquivo;
+    } finally { URL.revokeObjectURL(url); }
+  }
+
+  async function prepararImagem(arquivo, max = 2400, reduzir = true) {
     if (!arquivo) return arquivo;
     const base = (arquivo.name || 'foto').replace(/\.[^.]+$/, '');
     let f = arquivo;
@@ -85,7 +134,7 @@
       f = new File([blob], base + '.jpg', { type: 'image/jpeg' });
     }
     // Reduz só JPEG grande (PNG e SVG ficam como estão, por causa do fundo transparente)
-    if (/image\/jpe?g/i.test(f.type) && f.size > 1.5 * 1024 * 1024) {
+    if (reduzir && /image\/jpe?g/i.test(f.type) && f.size > 1.5 * 1024 * 1024) {
       try {
         const url = URL.createObjectURL(f);
         const img = await new Promise((ok, falha) => { const i = new Image(); i.onload = () => ok(i); i.onerror = falha; i.src = url; });
@@ -213,6 +262,7 @@
     { rota: 'vendas', rotulo: 'Vendas', tambem: ['venda'] },
     { rota: 'financeiro', rotulo: 'Financeiro' },
     { rota: 'clientes', rotulo: 'Clientes' },
+    { rota: 'documentos', rotulo: 'Documentos' },
     { rota: 'biblioteca', rotulo: 'Biblioteca', tambem: ['nota'] },
     { rota: 'configuracoes', rotulo: 'Configurações' },
     { rota: 'insights', rotulo: 'Insights da Nath', admin: true }
@@ -254,13 +304,13 @@
     const [mat, pj, rec, pc] = await Promise.all([
       sb.from('materiais').select('id, estoque_atual, estoque_minimo').eq('ativo', true),
       sb.from('projetos').select('id, status'),
-      sb.from('recebimentos').select('valor, valor_liquido, status, recebido_em'),
+      sb.from('recebimentos').select('valor, valor_liquido, status, recebido_em, vendas(status)'),
       sb.from('pecas').select('quantidade').eq('ativo', true)
     ]);
     const pecasEstoque = (pc.data || []).reduce((s, x) => s + Math.max(0, Number(x.quantidade || 0)), 0);
     const materiais = mat.data || [];
     const projetos = pj.data || [];
-    const recs = rec.data || [];
+    const recs = (rec.data || []).filter((r) => !r.vendas || r.vendas.status !== 'cancelada');
     const acabando = materiais.filter((m) => Number(m.estoque_minimo) > 0 && Number(m.estoque_atual) <= Number(m.estoque_minimo)).length;
     const aReceber = recs.filter((r) => r.status === 'pendente').reduce((s, r) => s + Number(r.valor || 0), 0);
     const recebidoMes = recs.filter((r) => r.status === 'recebido' && r.recebido_em >= mesIni).reduce((s, r) => s + Number(r.valor_liquido ?? r.valor ?? 0), 0);
@@ -324,15 +374,23 @@
             ${campo('Telefone', entrada('telefone', p.telefone))}
             ${campo('Instagram', entrada('instagram', p.instagram, 'placeholder="@suamarca"'))}
           </div>
-          <div style="margin-top:16px">${campo('Texto de apresentação', `<textarea name="texto_apresentacao" rows="5">${esc(p.texto_apresentacao)}</textarea>`, '', 'Aparece na página de apresentação da proposta. Conte quem você é, há quanto tempo trabalha e o que torna suas peças especiais.')}</div>
+          <div style="margin-top:16px">${campo('Texto de apresentação', `<textarea name="texto_apresentacao" rows="5">${esc(p.texto_apresentacao)}</textarea>`, '', 'É o único texto da página de apresentação da proposta. O primeiro parágrafo sai em destaque (ex.: Olá, eu sou a Nathália, artista têxtil e criadora da Nodana!). Deixe uma linha em branco entre os parágrafos.')}</div>
           <div class="grade g2" style="margin-top:16px;align-items:start">
             <div class="campo"><label>Logo</label>
               <div style="display:flex;gap:14px;align-items:center">
                 <div class="logo-preview">${p.logo_url ? `<img src="${esc(p.logo_url)}" alt="Logo atual">` : '<span>Sem logo</span>'}</div>
                 <div><input type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp,image/heic,image/heif,.heic,.heif" id="arq-logo" class="sr-only">
                 <label for="arq-logo" class="botao sec peq">Enviar logo</label>
-                <div class="ajuda" style="margin-top:6px;font-size:12px;color:var(--texto-2)">PNG com fundo transparente fica melhor.</div></div>
+                ${p.logo_url ? '<button type="button" class="botao texto peq" id="recortar-logo">Recortar sobras</button>' : ''}
+                <div class="ajuda" style="margin-top:6px;font-size:12px;color:var(--texto-2)">PNG com fundo transparente fica melhor. As sobras em volta do desenho são cortadas ao enviar.</div></div>
               </div>
+              ${p.logo_url ? `<div style="display:flex;gap:16px;align-items:center;margin-top:14px">
+                <div id="previa-capa" style="position:relative;width:132px;height:187px;flex:0 0 132px;border-radius:6px;overflow:hidden;background:${esc(p.cor_primaria || '#B5460A')}">
+                  ${p.capa_url ? `<img src="${esc(p.capa_url)}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover">` : ''}
+                  <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center"><img id="previa-logo" src="${esc(p.logo_url)}" alt="" style="width:${Math.round(48 * (p.logo_escala || 100) / 100)}px;max-width:118px;max-height:90px;object-fit:contain"></div>
+                </div>
+                <div style="flex:1;min-width:0">${campo('Tamanho do logo na proposta', `<input type="range" name="logo_escala" min="50" max="250" step="5" value="${p.logo_escala || 100}" style="width:100%"><div class="ajuda" id="logo-escala-txt" style="font-size:12px;color:var(--texto-2)">${p.logo_escala || 100}%</div>`, '', 'Prévia da capa ao lado. Vale para a capa, a contracapa e a página de projetos realizados.')}</div>
+              </div>` : ''}
             </div>
             <div class="campo"><label>Assinatura (opcional)</label>
               <div style="display:flex;gap:14px;align-items:center">
@@ -382,36 +440,13 @@
         </section>
 
         <section class="card">
-          <h2>Padrões de cálculo · todas as peças</h2><p class="sub">Valem para qualquer tipo de peça. Você pode mudar em cada projeto.</p>
-          <div class="grade g4">
-            ${campo('Sobra em cada fio', numeroCom('sobra_por_fio_cm', p.sobra_por_fio_cm, 'cm', 'min="0"'), '', 'Margem de corte somada no fim de cada fio, para o arremate e para não faltar.')}
-            ${campo('Arredondar na proposta', `<select name="arredondar_para">${opcoes({ 1: 'Não arredondar', 5: 'Para cima, de 5 em 5', 10: 'Para cima, de 10 em 10', 50: 'Para cima, de 50 em 50' }, String(p.arredondar_para ?? 10))}</select>`, '', 'Na proposta, o material aparece arredondado para cima. Ex.: 44 ganchos viram 50.')}
-          </div>
-        </section>
-
-        <section class="card">
-          <h2>Padrões de cálculo · guarda-corpo e telas</h2><p class="sub">Só para quem faz vãos com ganchos. Aparecem já preenchidos no projeto de guarda-corpo.</p>
-          <div class="grade g4">
-            ${campo('Espaço mínimo entre ganchos', numeroCom('esp_min_padrao', p.esp_min_padrao ?? 9, 'cm', 'min="0"'), '', 'Menor distância aceita entre um gancho e outro.')}
-            ${campo('Espaço máximo entre ganchos', numeroCom('esp_max_padrao', p.esp_max_padrao ?? 10, 'cm', 'min="0"'), '', 'Maior distância aceita. O sistema distribui os ganchos sem passar disso.')}
-            ${campo('Margem nas pontas', numeroCom('margem_vao_cm', p.margem_vao_cm ?? 2.5, 'cm', 'min="0"'), '', 'Na trama zigzag, distância do primeiro e do último gancho até a borda.')}
-            ${campo('Sobra por ponta', numeroCom('ponta_cm', p.ponta_cm, 'cm', 'min="0"'), '', 'Corda extra em cada ponta da corda contínua, para dar o nó de fechamento.')}
-            ${campo('Acabamento por gancho', numeroCom('acabamento_gancho_m', p.acabamento_gancho_m, 'm', 'min="0"'), '', 'Pedaço de corda usado para esconder cada gancho.')}
-          </div>
-        </section>
-
-        <section class="card">
           <h2>Proposta · imagens e apresentação</h2><p class="sub">Montam as páginas da proposta, no modelo da sua marca.</p>
           <div class="grade g3">
             ${['capa_url:Foto da capa:Foto de uma peça sua. O logo fica por cima, no centro.', 'foto_apresentacao_url:Sua foto:Aparece no topo da página de apresentação.', 'foto_projetos_url:Foto da página de projetos:Faixa vertical ao lado do título "projetos realizados".'].map((x) => { const [k, rot, info] = x.split(':'); return `<div class="campo"><label>${esc(rot)}${dica(info)}</label>
               <div style="display:flex;gap:12px;align-items:center"><div class="logo-preview" style="background:var(--creme-2)">${p[k] ? `<img src="${esc(p[k])}" alt="" style="max-width:100%;max-height:100%;object-fit:cover">` : '<span style="color:var(--texto-2)">Sem foto</span>'}</div>
               <div><input type="file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif" id="arq-${k}" data-img-campo="${k}" class="sr-only"><label for="arq-${k}" class="botao sec peq">Enviar</label></div></div></div>`; }).join('')}
           </div>
-          <div class="grade g2" style="margin-top:16px">
-            ${campo('Título da apresentação', entrada('apresentacao_titulo', p.apresentacao_titulo, 'placeholder="Olá, eu sou a Nathália,"'), '', 'Primeira linha, em negrito. Vazio: usa "Olá, eu sou a" + seu primeiro nome.')}
-            ${campo('Complemento do título', entrada('apresentacao_subtitulo', p.apresentacao_subtitulo, 'placeholder="artista têxtil e criadora da Nodana!"'))}
-          </div>
-          <p class="ajuda" style="margin:10px 0 0;font-size:12px;color:var(--texto-2)">O texto de apresentação fica em "Sua marca". Deixe uma linha em branco entre os parágrafos. O primeiro sai em negrito.</p>
+          <p class="ajuda" style="margin:12px 0 0;font-size:12px;color:var(--texto-2)">O texto da página de apresentação é o "Texto de apresentação", em "Sua marca". Deixe uma linha em branco entre os parágrafos. O primeiro sai em destaque.</p>
         </section>
 
         <section class="card">
@@ -431,7 +466,21 @@
       </form>
 
       <section class="card">
-        <h2>Projetos realizados</h2><p class="sub">Fotos que aparecem na proposta, na página de portfólio.</p>
+        <h2>Folha de projetos realizados</h2><p class="sub">Monte a página de fotos da proposta: clique num espaço para escolher a foto e arraste a foto para ajustar o enquadramento. Salva sozinho.</p>
+        <div style="display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start">
+          <div id="colagem" class="colagem" style="background:${esc(p.cor_primaria || '#B5460A')}"></div>
+          <div class="ajuda" style="flex:1;min-width:220px;color:var(--texto-2);font-size:13px;line-height:1.6">
+            <strong style="color:var(--texto)">Como usar</strong><br>
+            1. Clique em um espaço vazio e escolha uma foto do portfólio, ou envie uma nova.<br>
+            2. Arraste a foto dentro do espaço para mostrar a parte que você quer: mais para cima, baixo, esquerda ou direita.<br>
+            3. Use <em>Trocar</em> ou <em>Tirar</em> em cada espaço.<br>
+            Espaço vazio sai na cor principal da marca.
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Fotos do portfólio</h2><p class="sub">Todas as fotos de projetos realizados. Escolha na folha acima quais vão para a proposta.</p>
         <input type="file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif" id="arq-fotos" multiple class="sr-only">
         <label for="arq-fotos" class="botao sec peq">Adicionar fotos</label>
         <div class="fotos">
@@ -467,8 +516,8 @@
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const d = new FormData(form);
-      const textos = ['nome', 'nome_marca', 'telefone', 'instagram', 'texto_apresentacao', 'apresentacao_titulo', 'apresentacao_subtitulo', 'cor_primaria', 'cor_secundaria', 'cor_fundo', 'condicoes_pagamento', 'formas_pagamento'];
-      const numeros = ['valor_hora', 'margem_padrao_pct', 'taxa_maquininha_pct', 'imposto_pct', 'sobra_por_fio_cm', 'ponta_cm', 'acabamento_gancho_m', 'arredondar_para', 'validade_proposta_dias', 'custos_fixos_mes', 'prolabore_desejado', 'horas_mes', 'sinal_pct', 'esp_min_padrao', 'esp_max_padrao', 'margem_vao_cm'];
+      const textos = ['nome', 'nome_marca', 'telefone', 'instagram', 'texto_apresentacao', 'cor_primaria', 'cor_secundaria', 'cor_fundo', 'condicoes_pagamento', 'formas_pagamento'];
+      const numeros = ['valor_hora', 'margem_padrao_pct', 'taxa_maquininha_pct', 'imposto_pct', 'logo_escala', 'validade_proposta_dias', 'custos_fixos_mes', 'prolabore_desejado', 'horas_mes', 'sinal_pct'];
       const dados = {};
       textos.forEach((k) => { dados[k] = (d.get(k) || '').trim() || null; });
       numeros.forEach((k) => { dados[k] = valorNum(d.get(k)) ?? 0; });
@@ -477,7 +526,6 @@
         credito: Array.from(listaCred.querySelectorAll('[data-credito]')).map((i) => valorNum(i.value) || 0)
       };
       if (dados.margem_padrao_pct + dados.taxa_maquininha_pct + dados.imposto_pct >= 100) { toast('Margem + taxa + imposto precisam somar menos de 100%.', true); return; }
-      if (dados.esp_min_padrao > dados.esp_max_padrao) { toast('O espaço mínimo entre ganchos está maior que o máximo.', true); return; }
       const { data, error } = await sb.from('perfis').update(dados).eq('id', p.id).select().single();
       if (error) return erro(error);
       estado.perfil = data;
@@ -488,6 +536,7 @@
     const enviarImagem = async (arquivo, pasta, campoPerfil) => {
       if (!arquivo) return;
       try { arquivo = await prepararImagem(arquivo); } catch (e) { return erro(e); }
+      if (campoPerfil === 'logo_url' || campoPerfil === 'assinatura_url') { try { arquivo = await recortarSobras(arquivo); } catch (_) { /* envia como veio */ } }
       if (arquivo.size > 8 * 1024 * 1024) { toast('A imagem precisa ter até 8 MB.', true); return; }
       const ext = (arquivo.name.split('.').pop() || 'png').toLowerCase();
       const caminho = `${p.id}/${campoPerfil}-${Date.now()}.${ext}`;
@@ -501,6 +550,22 @@
       paginaConfiguracoes().catch(erro);
     };
     document.getElementById('arq-logo').addEventListener('change', (ev) => enviarImagem(ev.target.files[0], 'marca', 'logo_url'));
+    const rl = document.getElementById('recortar-logo');
+    if (rl) rl.addEventListener('click', async () => {
+      try {
+        const resp = await fetch(p.logo_url, { cache: 'no-store' });
+        const blob = await resp.blob();
+        const orig = new File([blob], 'logo.' + ((blob.type.split('/')[1] || 'png').replace('svg+xml', 'svg')), { type: blob.type });
+        const novo = await recortarSobras(orig);
+        if (novo === orig) { toast('O logo já está sem sobras.'); return; }
+        await enviarImagem(novo, 'marca', 'logo_url');
+      } catch (e) { erro(e); }
+    });
+    const esc_ = form.logo_escala;
+    if (esc_) esc_.addEventListener('input', () => {
+      document.getElementById('logo-escala-txt').textContent = esc_.value + '%';
+      document.getElementById('previa-logo').style.width = Math.round(48 * esc_.value / 100) + 'px';
+    });
     document.getElementById('arq-assinatura').addEventListener('change', (ev) => enviarImagem(ev.target.files[0], 'marca', 'assinatura_url'));
     area().querySelectorAll('[data-img-campo]').forEach((el) => el.addEventListener('change', (ev) => enviarImagem(ev.target.files[0], 'marca', el.dataset.imgCampo)));
 
@@ -523,6 +588,7 @@
       toast('Fotos adicionadas.');
       paginaConfiguracoes().catch(erro);
     });
+    montarColagem(p, fotos || []);
 
     area().querySelectorAll('[data-remover-foto]').forEach((b) => b.addEventListener('click', async () => {
       if (!confirm('Remover esta foto do portfólio?')) return;
@@ -531,6 +597,85 @@
       toast('Foto removida.');
       paginaConfiguracoes().catch(erro);
     }));
+  }
+
+  /* Folha de projetos realizados: 5 espaços. Proporções iguais às da proposta (A4 794 × 1123). */
+  const COLAGEM = [
+    { col: '1', row: '1' }, { col: '2', row: '1' }, { col: '1', row: '2' }, { col: '2', row: '2' }, { col: '1 / span 2', row: '3' }
+  ];
+  function montarColagem(p, fotos) {
+    const caixa = document.getElementById('colagem');
+    if (!caixa) return;
+    let slots = Array.from({ length: 5 }, (_, i) => (Array.isArray(p.colagem) && p.colagem[i]) || null);
+    let timer = null;
+    const salvar = () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const { data, error } = await sb.from('perfis').update({ colagem: slots }).eq('id', p.id).select().single();
+        if (error) return erro(error);
+        estado.perfil = data; toast('Folha salva.');
+      }, 400);
+    };
+    const desenhar = () => {
+      caixa.innerHTML = COLAGEM.map((g, i) => {
+        const s = slots[i];
+        return `<div class="colagem-espaco" data-i="${i}" style="grid-column:${g.col};grid-row:${g.row}">
+          ${s ? `<img src="${esc(s.url)}" alt="" draggable="false" style="object-position:${s.x}% ${s.y}%">
+            <div class="colagem-acoes"><button type="button" data-trocar="${i}">Trocar</button><button type="button" data-tirar="${i}">Tirar</button></div>`
+          : `<button type="button" class="colagem-vazio" data-escolher="${i}">+ Foto ${i + 1}</button>`}
+        </div>`;
+      }).join('');
+      caixa.querySelectorAll('[data-escolher],[data-trocar]').forEach((b) => b.addEventListener('click', (ev) => { ev.stopPropagation(); escolher(Number(b.dataset.escolher ?? b.dataset.trocar)); }));
+      caixa.querySelectorAll('[data-tirar]').forEach((b) => b.addEventListener('click', (ev) => { ev.stopPropagation(); slots[Number(b.dataset.tirar)] = null; desenhar(); salvar(); }));
+      caixa.querySelectorAll('.colagem-espaco img').forEach((img) => {
+        const i = Number(img.parentElement.dataset.i);
+        let ini = null;
+        img.addEventListener('pointerdown', (ev) => { ev.preventDefault(); img.setPointerCapture(ev.pointerId); ini = { x: ev.clientX, y: ev.clientY, sx: slots[i].x, sy: slots[i].y }; img.classList.add('arrastando'); });
+        img.addEventListener('pointermove', (ev) => {
+          if (!ini) return;
+          const r = img.getBoundingClientRect();
+          // quanto a foto sobra para cada lado, para o arraste acompanhar o dedo
+          const k = Math.max(r.width / (img.naturalWidth || r.width), r.height / (img.naturalHeight || r.height));
+          const sobraX = Math.max(1, (img.naturalWidth || r.width) * k - r.width), sobraY = Math.max(1, (img.naturalHeight || r.height) * k - r.height);
+          const lim = (v) => Math.min(100, Math.max(0, Math.round(v)));
+          slots[i].x = lim(ini.sx - ((ev.clientX - ini.x) / sobraX) * 100);
+          slots[i].y = lim(ini.sy - ((ev.clientY - ini.y) / sobraY) * 100);
+          img.style.objectPosition = `${slots[i].x}% ${slots[i].y}%`;
+        });
+        const fim = () => { if (!ini) return; ini = null; img.classList.remove('arrastando'); salvar(); };
+        img.addEventListener('pointerup', fim); img.addEventListener('pointercancel', fim);
+      });
+    };
+    const escolher = (i) => {
+      const lista = fotos.map((f) => `<button type="button" class="foto" data-url="${esc(f.foto_url)}" style="padding:0;cursor:pointer"><img src="${esc(f.foto_url)}" alt="${esc(f.legenda || '')}"></button>`).join('');
+      abrirModal({
+        titulo: `Foto do espaço ${i + 1}`,
+        corpo: `${lista ? `<div class="fotos" style="margin-top:0">${lista}</div>` : '<p class="ajuda">Nenhuma foto no portfólio ainda.</p>'}
+          <div style="margin-top:14px"><input type="file" id="colagem-arq" accept="image/*,.heic,.heif" class="sr-only"><label for="colagem-arq" class="botao sec peq">Enviar foto nova</label></div>`,
+        textoSalvar: 'Fechar',
+        aoAbrir: (form) => {
+          const fechar = () => { const m = form.closest('.fundo-modal'); if (m) m.remove(); };
+          form.querySelectorAll('[data-url]').forEach((b) => b.addEventListener('click', () => { slots[i] = { url: b.dataset.url, x: 50, y: 50 }; fechar(); desenhar(); salvar(); }));
+          form.querySelector('#colagem-arq').addEventListener('change', async (ev) => {
+            let arq = ev.target.files[0]; if (!arq) return;
+            try {
+              arq = await prepararImagem(arq);
+              const ext = (arq.name.split('.').pop() || 'jpg').toLowerCase();
+              const caminho = `${p.id}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${ext}`;
+              const up = await sb.storage.from('portfolio').upload(caminho, arq, { contentType: arq.type });
+              if (up.error) throw up.error;
+              const url = sb.storage.from('portfolio').getPublicUrl(caminho).data.publicUrl;
+              const ins = await sb.from('portfolio').insert({ foto_url: url, ordem: fotos.length }).select().single();
+              if (ins.error) throw ins.error;
+              fotos.push(ins.data);
+              slots[i] = { url, x: 50, y: 50 }; fechar(); desenhar(); salvar();
+            } catch (e) { erro(e); }
+          });
+        },
+        aoSalvar: async () => {}
+      });
+    };
+    desenhar();
   }
 
   /* ---------------------------------------------------------------
@@ -1050,7 +1195,7 @@
   /* ---------------------------------------------------------------
      Compartilhado com os outros módulos (projetos, propostas, assistente)
      --------------------------------------------------------------- */
-  Object.assign(App, { prepararImagem, ACEITA_IMG, sb, estado, cfg, esc, moeda, numero, valorNum, toast, erro, traduzErro, abrirModal, campo, dica, entrada, numeroCom, opcoes, opcoesLista, area, ehAdmin, ehMeu, nomeTipo, telaShell, formCliente, formMaterial, opcaoAdicionar, nomeMaterial, TIPOS_TRAMA, MODELOS, FAMILIAS });
+  Object.assign(App, { carrinho, prepararImagem, ACEITA_IMG, sb, estado, cfg, esc, moeda, numero, valorNum, toast, erro, traduzErro, abrirModal, campo, dica, entrada, numeroCom, opcoes, opcoesLista, area, ehAdmin, ehMeu, nomeTipo, telaShell, formCliente, formMaterial, opcaoAdicionar, nomeMaterial, TIPOS_TRAMA, MODELOS, FAMILIAS });
 
   /* ---------------------------------------------------------------
      Inicialização

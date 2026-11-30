@@ -115,7 +115,7 @@
     const forma = p.forma === 'quadrado' ? 'quadrado' : p.forma === 'rede' ? 'rede' : 'zigzag';
     const L = num(p.largura_cm), H = num(p.altura_cm), telas = Math.max(1, Math.round(num(p.telas, 1)));
     const espMin = num(p.esp_min, 9), espMax = num(p.esp_max, 10);
-    const ponta = num(perfil.ponta_cm, 20), acabG = num(perfil.acabamento_gancho_m, 1) * 100;
+    const ponta = num(p.ponta_cm, num(perfil.ponta_cm, 20)), acabG = num(p.acabamento_gancho_m, num(perfil.acabamento_gancho_m, 1)) * 100;
     const avisos = [];
     if (!(L > 0 && H > 0)) return { erro: 'Informe largura e altura do vão.' };
     let r;
@@ -226,7 +226,8 @@
   // ctx: { perfil, materiais, tramas, consumoNos, nos }
   // componentes: [{ tipo, descricao, material_id, trama_id, no_id, parametros }]
   function calcularProjeto(componentes, ctx) {
-    const perfil = ctx.perfil || {};
+    // Ajustes do projeto (sobra por fio etc.) valem por cima dos antigos padrões do perfil
+    const perfil = Object.assign({}, ctx.perfil || {}, ctx.ajustes || {});
     const acharMat = (id) => (ctx.materiais || []).find((m) => m.id === id) || null;
     const acharTrama = (id) => (ctx.tramas || []).find((t) => t.id === id) || null;
     ctx.noFestone = (ctx.nos || []).find((n) => /feston/i.test(n.nome)) || null;

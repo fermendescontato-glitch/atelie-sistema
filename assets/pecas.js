@@ -97,6 +97,7 @@
     document.getElementById('pc-cat').addEventListener('change', (e) => { f.cat = e.target.value; recarregar(); });
     document.getElementById('pc-estoque').addEventListener('change', (e) => { f.soEstoque = e.target.checked; recarregar(); });
     area().querySelectorAll('[data-vender]').forEach((b) => b.addEventListener('click', () => venderPeca(achar(b.dataset.vender), recarregar)));
+    barraCarrinho();
     area().querySelectorAll('[data-entrada]').forEach((b) => b.addEventListener('click', () => entradaPeca(achar(b.dataset.entrada), recarregar)));
     area().querySelectorAll('[data-editar]').forEach((b) => b.addEventListener('click', () => formPeca(achar(b.dataset.editar), cats, recarregar)));
     area().querySelectorAll('[data-duplicar]').forEach((b) => b.addEventListener('click', () => {
@@ -239,71 +240,72 @@
   }
 
   /* ---------------- Vender ---------------- */
-  async function venderPeca(p, aoSalvar) {
-    const { data: clientes } = await sb.from('clientes').select('id, nome').eq('ativo', true).order('nome');
-    const maxParc = Math.max(1, (((estado.perfil || {}).taxas_pagamento || {}).credito || []).length);
+  /* ---------------- Vender: a peça vai para o carrinho ----------------
+     Na feira a cliente leva várias peças: cada "Vender" soma no carrinho e o
+     pagamento (com desconto e mais de uma forma) é feito uma vez só, em Nova venda. */
+  function venderPeca(p, aoSalvar) {
+    const noCarrinho = App.carrinho.itens().filter((i) => i.peca_id === p.id).reduce((s, i) => s + Number(i.quantidade || 0), 0);
     abrirModal({
       titulo: 'Vender',
-      textoSalvar: 'Registrar venda',
-      corpo: `<p style="margin:0 0 12px"><strong>${esc(nomeCompleto(p))}</strong> · ${numero(p.quantidade, 0)} em estoque</p>
-        <div class="grade g3">
+      textoSalvar: 'Ir para o pagamento',
+      corpo: `<p style="margin:0 0 12px"><strong>${esc(nomeCompleto(p))}</strong> · ${numero(p.quantidade, 0)} em estoque${noCarrinho ? ` · ${numero(noCarrinho, 0)} já no carrinho` : ''}</p>
+        <div class="grade g2">
           ${campo('Quantidade', `<input type="number" step="1" min="1" name="quantidade" value="1">`)}
           ${campo('Preço por peça', `<div class="com-sufixo"><input type="number" step="any" name="valor" value="${precoEfetivo(p) || ''}"><span>R$</span></div>`, temPromo(p) ? `Preço promocional (cheio: ${moeda(p.preco_venda)}).` : '', 'Já vem com o preço cadastrado.')}
-          ${campo('Cliente', `<select name="cliente_id"><option value="">Consumidor final</option>${opcoesLista(clientes || [], null)}</select>`)}
         </div>
-        <div style="margin-top:12px">${blocoDesconto('valor', '', 'Desconto nesta venda')}</div>
-        <label style="display:flex;gap:8px;align-items:center;margin-top:14px"><input type="checkbox" name="recebido" checked> Já recebi o pagamento</label>
-        <div class="grade g3" style="margin-top:10px" id="bloco-pag">
-          ${campo('Forma', `<select name="forma">${opcoes(FORMAS, 'pix')}</select>`)}
-          ${campo('Parcelas', `<select name="parcelas">${Array.from({ length: maxParc }, (_, i) => `<option value="${i + 1}">${i + 1}x</option>`).join('')}</select>`)}
-          ${campo('Data', `<input type="date" name="data" value="${hojeISO()}">`)}
-        </div>
-        <div class="calculo" id="calc-venda" style="margin-top:12px"></div>`,
+        <div style="margin-top:12px">${blocoDesconto('valor', '', 'Desconto nesta peça')}</div>
+        <div class="calculo" id="calc-venda" style="margin-top:12px"></div>
+        <p class="ajuda" style="margin:10px 0 0;color:var(--texto-2);font-size:13px">A cliente vai levar mais alguma coisa? Use <strong>Adicionar e escolher mais</strong>. A forma de pagamento (e o desconto na venda toda) fica no passo seguinte.</p>`,
       aoAbrir: (form) => {
+        const acoes = form.querySelector('.acoes');
+        const mais = document.createElement('button');
+        mais.type = 'submit'; mais.className = 'botao sec'; mais.textContent = 'Adicionar e escolher mais';
+        mais.addEventListener('click', () => { form.dataset.acao = 'mais'; });
+        form.querySelector('[type=submit]').addEventListener('click', () => { form.dataset.acao = 'pagar'; });
+        acoes.insertBefore(mais, acoes.lastElementChild);
         const att = () => {
           const base = valorNum(form.valor.value) || 0;
           form.querySelector('[data-sufixo-desc]').textContent = form.desconto_tipo.value === 'pct' ? '%' : 'R$';
           const cd = calcDesconto(base, form.desconto_tipo.value, valorNum(form.desconto_valor.value));
           form.querySelector('[data-calc-desc]').innerHTML = textoDesconto(base, cd) + (cd.rs ? ' por peça' : '');
-          const q = Math.max(1, Math.round(valorNum(form.quantidade.value) || 1)), v = cd.rs <= base ? cd.final : base, total = q * v;
-          const rec = form.recebido.checked;
-          form.parcelas.closest('.campo').style.visibility = rec && form.forma.value === 'credito' ? 'visible' : 'hidden';
-          form.forma.closest('.campo').style.visibility = rec ? 'visible' : 'hidden';
-          const tx = rec ? App.taxaDe(form.forma.value, Number(form.parcelas.value)) : 0;
-          const aviso = q > Number(p.quantidade) ? `<br><span style="color:var(--perigo)">Você tem só ${numero(p.quantidade, 0)} em estoque.</span>` : '';
-          document.getElementById('calc-venda').innerHTML = `Total: <strong>${moeda(total)}</strong>${rec ? ` · taxa ${numero(tx)}% · você recebe <strong>${moeda(total - total * tx / 100)}</strong>` : ' · fica em A receber'}${aviso}`;
+          const q = Math.max(1, Math.round(valorNum(form.quantidade.value) || 1)), v = cd.rs <= base ? cd.final : base;
+          const aviso = q + noCarrinho > Number(p.quantidade) ? `<br><span style="color:var(--perigo)">Você tem só ${numero(p.quantidade, 0)} em estoque.</span>` : '';
+          document.getElementById('calc-venda').innerHTML = `${numero(q, 0)} × ${moeda(v)} = <strong>${moeda(q * v)}</strong>${aviso}`;
         };
         form.addEventListener('input', att); form.addEventListener('change', att); att();
       },
-      aoSalvar: async (d) => {
+      aoSalvar: async (d, form) => {
         const q = Math.max(1, Math.round(valorNum(d.get('quantidade')) || 1));
         const base = valorNum(d.get('valor')) || 0;
         const cd = calcDesconto(base, d.get('desconto_tipo'), valorNum(d.get('desconto_valor')));
         if (cd.rs > base) throw new Error('O desconto é maior que o preço.');
-        const v = cd.final, total = r2(q * v);
-        if (q > Number(p.quantidade) && !confirm(`Você tem só ${numero(p.quantidade, 0)} em estoque. Registrar a venda mesmo assim?`)) return false;
-        const data = d.get('data') || hojeISO();
-        const venda = await sb.from('vendas').insert({ cliente_id: d.get('cliente_id') || null, data, descricao: nomeCompleto(p) + (q > 1 ? ` (${q})` : ''), valor_total: total }).select('id').single();
-        if (venda.error) throw venda.error;
-        const vid = venda.data.id;
-        const it = await sb.from('venda_itens').insert({ venda_id: vid, peca_id: p.id, descricao: nomeCompleto(p), quantidade: q, valor_unitario: v });
-        if (it.error) throw it.error;
-        const recebido = d.get('recebido') === 'on';
-        const forma = recebido ? d.get('forma') : null;
-        const parcelas = forma === 'credito' ? Number(d.get('parcelas')) : null;
-        const tx = recebido ? App.taxaDe(forma, parcelas) : 0;
-        const rec = await sb.from('recebimentos').insert(recebido
-          ? { venda_id: vid, numero: 1, descricao: 'Pagamento', vencimento: data, valor: total, status: 'recebido', recebido_em: data, forma, parcelas_cartao: parcelas, taxa_pct: tx, valor_liquido: r2(total - total * tx / 100) }
-          : { venda_id: vid, numero: 1, descricao: 'A receber', vencimento: null, valor: total });
-        if (rec.error) throw rec.error;
-        const mv = await sb.from('movimentos_pecas').insert({ peca_id: p.id, tipo: 'venda', quantidade: -q, venda_id: vid });
-        if (mv.error) throw mv.error;
-        if (recebido) await sb.from('vendas').update({ status: 'quitada' }).eq('id', vid);
-        toast(`Venda registrada${recebido ? ' e recebida' : ''}. Estoque atualizado.`);
-        aoSalvar && aoSalvar();
+        App.carrinho.adicionar({ peca_id: p.id, descricao: nomeCompleto(p), quantidade: q, valor_unitario: cd.final, estoque: Number(p.quantidade) || 0 });
+        if (form.dataset.acao === 'mais') { toast(`${nomeCompleto(p)} no carrinho.`); aoSalvar && aoSalvar(); return; }
+        App.carrinho.origem = 'pecas';
+        location.hash = '#/venda/nova';
       }
     });
   }
+
+  /* Barra do carrinho, no pé da página de peças */
+  function barraCarrinho() {
+    const velha = document.getElementById('barra-carrinho'); if (velha) velha.remove();
+    const itens = App.carrinho.itens();
+    if (!itens.length || !String(location.hash).startsWith('#/pecas')) return;
+    const qtd = itens.reduce((s, i) => s + Number(i.quantidade || 0), 0);
+    const total = itens.reduce((s, i) => s + Number(i.quantidade || 0) * Number(i.valor_unitario || 0), 0);
+    const b = document.createElement('div');
+    b.id = 'barra-carrinho'; b.className = 'barra-carrinho';
+    b.innerHTML = `<div><strong>Carrinho</strong> · ${numero(qtd, 0)} ${qtd === 1 ? 'peça' : 'peças'} · <strong>${moeda(total)}</strong>
+        <div class="barra-carrinho-itens">${itens.map((i) => esc(`${i.quantidade}× ${i.descricao}`)).join(' · ')}</div></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="botao texto peq" id="esvaziar-carrinho" style="color:#fff">Esvaziar</button>
+        <button type="button" class="botao" id="finalizar-carrinho" style="background:#fff;color:var(--terracota)">Ir para o pagamento</button></div>`;
+    document.body.appendChild(b);
+    b.querySelector('#esvaziar-carrinho').addEventListener('click', () => { if (confirm('Tirar todas as peças do carrinho?')) { App.carrinho.limpar(); barraCarrinho(); } });
+    b.querySelector('#finalizar-carrinho').addEventListener('click', () => { App.carrinho.origem = 'pecas'; location.hash = '#/venda/nova'; });
+  }
+  window.addEventListener('hashchange', () => { if (!String(location.hash).startsWith('#/pecas')) { const b = document.getElementById('barra-carrinho'); if (b) b.remove(); } });
 
   /* ---------------- Histórico ---------------- */
   async function historicoPeca(p) {

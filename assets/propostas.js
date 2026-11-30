@@ -38,8 +38,8 @@
   // Textos para o cliente: material arredondado para cima, sem passagens nem espaçamento.
   function resumoDoProjeto(projeto, componentes, ctx) {
     const comps = componentes.map((c) => ({ ...c, parametros: c.parametros || {} }));
-    const calc = window.Calc.calcularProjeto(comps, ctx);
-    const passo = (estado.perfil || {}).arredondar_para ?? 10;
+    const calc = window.Calc.calcularProjeto(comps, { ...ctx, ajustes: projeto.ajustes || null });
+    const passo = (projeto.ajustes || {}).arredondar_para ?? (estado.perfil || {}).arredondar_para ?? 10;
     const tramas = [...new Set(comps.map((c) => (ctx.tramas.find((t) => t.id === c.trama_id) || {}).nome).filter(Boolean))];
     const vaos = comps.map((c, i) => (c.tipo === 'vao' && calc.componentes[i].ganchos ? { c, r: calc.componentes[i] } : null)).filter(Boolean);
     const cat = (projeto.categorias && projeto.categorias.nome) || projeto.nome;
@@ -345,7 +345,8 @@
     const cli = prop.clientes || {};
     const preencher = (t, vars) => String(t || '').replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '');
     const folha = (estilo, html) => `<div class="folha" style="padding:0;position:relative;overflow:hidden;font-family:Lato,sans-serif;${estilo}">${html}</div>`;
-    const logo = (left, top, w) => perfil.logo_url ? `<img src="${esc(perfil.logo_url)}" alt="${esc(perfil.nome_marca || '')}" style="position:absolute;left:${left}px;top:${top}px;width:${w}px;height:auto">` : `<div style="position:absolute;left:0;right:0;top:${top}px;text-align:center;font-size:${Math.round(w / 5)}px;font-weight:900;color:${F}">${esc(perfil.nome_marca || '')}</div>`;
+    const kLogo = Math.min(2.5, Math.max(0.5, Number(perfil.logo_escala || 100) / 100));
+    const logo = (left, top, w) => perfil.logo_url ? `<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none"><img src="${esc(perfil.logo_url)}" alt="${esc(perfil.nome_marca || '')}" style="width:${Math.round(w * kLogo)}px;max-width:640px;max-height:520px;height:auto;object-fit:contain"></div>` : `<div style="position:absolute;left:0;right:0;top:${top}px;text-align:center;font-size:${Math.round(w / 5)}px;font-weight:900;color:${F}">${esc(perfil.nome_marca || '')}</div>`;
     const linhas = (t) => String(t || '').split('\n').map((l) => l.replace(/^[•\-\s]+/, '').trim()).filter(Boolean);
     const folhas = [];
 
@@ -355,12 +356,12 @@
     // 2 · Apresentação
     if (perfil.texto_apresentacao || perfil.foto_apresentacao_url) {
       const pars = String(perfil.texto_apresentacao || '').split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
-      const primeiro = (perfil.nome || '').split(' ')[0];
       folhas.push(folha(`background:${F};color:${P};display:flex;flex-direction:column`, `
         ${perfil.foto_apresentacao_url ? `<img src="${esc(perfil.foto_apresentacao_url)}" alt="" style="width:100%;height:484px;object-fit:cover">` : '<div style="height:120px"></div>'}
         <div style="box-sizing:border-box;padding:36px 85px 0;display:flex;flex-direction:column;gap:30px">
-          <div style="font-size:27px;line-height:1.2"><span style="font-weight:900">${esc(perfil.apresentacao_titulo || (primeiro ? `Olá, eu sou a ${primeiro},` : 'Olá!'))}</span>${perfil.apresentacao_subtitulo ? '<br>' + esc(perfil.apresentacao_subtitulo).replace(/\n/g, '<br>') : ''}</div>
-          <div style="display:flex;flex-direction:column;gap:20px;font-size:17px;line-height:1.5;text-align:justify">${pars.map((x, i) => `<div style="${i === 0 ? 'font-weight:700' : ''}">${esc(x).replace(/\n/g, '<br>')}</div>`).join('')}</div>
+          <div style="display:flex;flex-direction:column;gap:20px;font-size:17px;line-height:1.5;text-align:justify">${pars.map((x, i) => i === 0 && x.length <= 140
+            ? `<div style="font-size:27px;line-height:1.2;font-weight:900;text-align:left">${esc(x).replace(/\n/g, '<br>')}</div>`
+            : `<div style="${i === 0 ? 'font-weight:700' : ''}">${esc(x).replace(/\n/g, '<br>')}</div>`).join('')}</div>
         </div>`));
     }
 
@@ -375,8 +376,13 @@
           <div style="font-size:66px;font-weight:400;line-height:.95">projetos</div>
           <div style="font-size:66px;font-weight:900;line-height:1">realizados!</div>
         </div>
-        ${perfil.logo_url ? `<img src="${esc(perfil.logo_url)}" alt="" style="position:absolute;left:80px;top:1043px;width:117px;height:auto">` : ''}`));
-      if (fs.length) {
+        ${perfil.logo_url ? `<img src="${esc(perfil.logo_url)}" alt="" style="position:absolute;left:80px;bottom:44px;width:${Math.round(117 * kLogo)}px;max-width:300px;max-height:160px;height:auto;object-fit:contain;object-position:left bottom">` : ''}`));
+      const colagem = (Array.isArray(perfil.colagem) ? perfil.colagem : []).slice(0, 5);
+      if (colagem.some(Boolean)) {
+        const pos = [['1', '1'], ['2', '1'], ['1', '2'], ['2', '2'], ['1 / span 2', '3']];
+        folhas.push(folha(`background:${P};display:grid;grid-template-columns:1fr 1fr;grid-template-rows:404px 380px 1fr`,
+          pos.map(([c, r], i) => { const f = colagem[i]; return `<div style="grid-column:${c};grid-row:${r};position:relative;overflow:hidden;min-height:0">${f ? `<img src="${esc(f.url)}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:${Number(f.x ?? 50)}% ${Number(f.y ?? 50)}%">` : ''}</div>`; }).join('')));
+      } else if (fs.length) {
         const n = fs.length;
         const linhasGrade = n === 1 ? '1fr' : n === 2 ? '1fr 1fr' : n <= 4 ? '1fr 1fr' : '404px 380px 1fr';
         const span = (i) => (n === 1 || n === 2 || (n === 3 && i === 2) || (n === 5 && i === 4) ? 'grid-column:span 2;' : '');

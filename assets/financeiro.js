@@ -114,25 +114,61 @@
      Lista de vendas
      ================================================================= */
   App.paginas.vendas = async function () {
-    const { data, error } = await sb.from('vendas').select('*, clientes(nome), recebimentos(valor, valor_liquido, status)').order('data', { ascending: false });
+    const { data, error } = await sb.from('vendas').select('*, clientes(nome), recebimentos(valor, valor_liquido, status, forma, parcelas_cartao), venda_itens(quantidade)').order('data', { ascending: false }).order('criado_em', { ascending: false });
     if (error) throw error;
-    const lista = data || [];
+    const todas = data || [];
+    const dia = estado.diaVendas || '';
+    const lista = dia ? todas.filter((v) => v.data === dia) : todas;
+    // Resumo do dia (vendas canceladas não contam)
+    let resumo = '';
+    if (dia) {
+      const validas = lista.filter((v) => v.status !== 'cancelada');
+      const total = validas.reduce((s, v) => s + Number(v.valor_total || 0), 0);
+      const pecas = validas.reduce((s, v) => s + (v.venda_itens || []).reduce((a, i) => a + Number(i.quantidade || 0), 0), 0);
+      const porForma = {};
+      let aReceber = 0, liquido = 0;
+      validas.forEach((v) => (v.recebimentos || []).forEach((r) => {
+        if (r.status === 'recebido') { const k = FORMAS[r.forma] || 'Outro'; porForma[k] = (porForma[k] || 0) + Number(r.valor || 0); liquido += Number(r.valor_liquido ?? r.valor ?? 0); }
+        else aReceber += Number(r.valor || 0);
+      }));
+      resumo = `<div class="resumo-venda" style="margin:0 0 16px">
+        <div><div class="rot">Total vendido no dia</div><div class="val">${moeda(total)}</div></div>
+        <div><div class="rot">Vendas</div><div class="val">${validas.length}</div></div>
+        <div><div class="rot">Peças</div><div class="val">${numero(pecas, 0)}</div></div>
+        <div><div class="rot">Você recebe (sem taxas)</div><div class="val">${moeda(liquido)}</div></div>
+        ${aReceber ? `<div><div class="rot">Fica a receber</div><div class="val">${moeda(aReceber)}</div></div>` : ''}
+        ${Object.entries(porForma).map(([k, v]) => `<div><div class="rot">${esc(k)}</div><div class="val">${moeda(v)}</div></div>`).join('')}
+      </div>`;
+    }
     area().innerHTML = `
       <div class="cabecalho"><div><h1>Vendas</h1><p>Tudo o que você vendeu e o que falta receber.</p></div>
         <a class="botao" href="#/venda/nova">+ Nova venda</a></div>
+      <div class="filtro-dia">
+        <div class="campo" style="margin:0"><label for="f-dia">Ver vendas do dia</label><input type="date" id="f-dia" value="${esc(dia)}"></div>
+        <button type="button" class="botao sec peq" id="f-hoje">Hoje</button>
+        ${dia ? '<button type="button" class="botao texto peq" id="f-todas">Ver todas</button>' : ''}
+      </div>
+      ${resumo}
       ${lista.length ? `<div class="tabela-rolagem"><table class="lista">
         <thead><tr><th>Data</th><th>Venda</th><th>Cliente</th><th>Status</th><th class="num">Total</th><th class="num">Recebido</th><th class="num">A receber</th></tr></thead>
         <tbody>${lista.map((v) => {
           const recs = v.recebimentos || [];
+          const cancelada = v.status === 'cancelada';
           const recebido = recs.filter((r) => r.status === 'recebido').reduce((s, r) => s + Number(r.valor || 0), 0);
           const falta = recs.filter((r) => r.status === 'pendente').reduce((s, r) => s + Number(r.valor || 0), 0);
-          return `<tr style="cursor:pointer" data-abrir="${v.id}" class="${v.status === 'cancelada' ? 'inativo' : ''}">
+          return `<tr style="cursor:pointer" data-abrir="${v.id}" class="${cancelada ? 'inativo' : ''}">
             <td>${dataBR(v.data)}</td><td><strong>${esc(v.descricao || 'Venda')}</strong></td>
             <td>${esc((v.clientes && v.clientes.nome) || 'Consumidor final')}</td>
             <td><span class="selo status-${v.status}">${ST_VENDA[v.status]}</span></td>
-            <td class="num">${moeda(v.valor_total)}</td><td class="num">${moeda(recebido)}</td><td class="num">${falta ? `<strong>${moeda(falta)}</strong>` : '-'}</td></tr>`;
-        }).join('')}</tbody></table></div>` : '<div class="vazio">Nenhuma venda ainda. Quando uma proposta for aceita, a venda aparece aqui sozinha. Vendas de feira ou Instagram você registra em <strong>Nova venda</strong>.</div>'}`;
+            <td class="num">${cancelada ? `<s>${moeda(v.valor_total)}</s>` : moeda(v.valor_total)}</td><td class="num">${cancelada ? '-' : moeda(recebido)}</td><td class="num">${!cancelada && falta ? `<strong>${moeda(falta)}</strong>` : '-'}</td></tr>`;
+        }).join('')}</tbody></table></div>`
+      : dia ? '<div class="vazio">Nenhuma venda neste dia.</div>'
+      : '<div class="vazio">Nenhuma venda ainda. Quando uma proposta for aceita, a venda aparece aqui sozinha. Vendas de feira ou Instagram você registra em <strong>Nova venda</strong> ou pelo <strong>Vender</strong> das peças prontas.</div>'}`;
     area().querySelectorAll('[data-abrir]').forEach((tr) => tr.addEventListener('click', () => { location.hash = '#/venda/' + tr.dataset.abrir; }));
+    document.getElementById('f-dia').addEventListener('change', (e) => { estado.diaVendas = e.target.value || ''; App.paginas.vendas().catch(erro); });
+    document.getElementById('f-hoje').addEventListener('click', () => { estado.diaVendas = hojeISO(); App.paginas.vendas().catch(erro); });
+    const ft = document.getElementById('f-todas');
+    if (ft) ft.addEventListener('click', () => { estado.diaVendas = ''; App.paginas.vendas().catch(erro); });
   };
 
   /* =================================================================
@@ -148,8 +184,12 @@
     const clientes = cli.data || [], projetos = pj.data || [];
     estado.pecasVenda = pc.data || [];
     let ed;
-    if (id === 'nova') ed = { venda: { data: hojeISO(), status: 'aberta', cliente_id: null, descricao: '' }, itens: [{ descricao: '', quantidade: 1, valor_unitario: 0 }], recs: [] };
-    else {
+    if (id === 'nova') {
+      const doCarrinho = App.carrinho.itens();
+      ed = { venda: { data: hojeISO(), status: 'aberta', cliente_id: null, descricao: '' }, itens: doCarrinho.length ? doCarrinho : [], desconto: { tipo: 'valor', valor: 0 },
+        pags: [{ forma: 'pix', parcelas: 1, valor: 0, vencimento: null, auto: true }] };
+      return desenharCheckout(ed, clientes, projetos);
+    } else {
       const [v, it, rc] = await Promise.all([
         sb.from('vendas').select('*').eq('id', id).maybeSingle(),
         sb.from('venda_itens').select('*').eq('venda_id', id).order('criado_em'),
@@ -163,7 +203,8 @@
 
   function desenharVenda(ed, clientes, projetos) {
     const v = ed.venda;
-    const total = () => r2(ed.itens.reduce((s, i) => s + Number(i.quantidade || 0) * Number(i.valor_unitario || 0), 0));
+    // desconto dado na venda toda (fica guardado na venda)
+    const total = () => r2(ed.itens.reduce((s, i) => s + Number(i.quantidade || 0) * Number(i.valor_unitario || 0), 0) - Number(v.desconto || 0));
     const novo = !v.id;
     area().innerHTML = `
       <div class="cabecalho"><div><p style="margin:0 0 4px"><a href="#/vendas">← Vendas</a></p><h1>${novo ? 'Nova venda' : esc(v.descricao || 'Venda')}</h1>
@@ -172,7 +213,7 @@
       <section class="card">
         <h2>Venda</h2>
         <div class="grade g3" style="margin-top:12px">
-          ${campo('Cliente', `<select id="v-cli"><option value="">Consumidor final</option>${opcoesLista(clientes, v.cliente_id)}</select>`)}
+          ${campo('Cliente', `<select id="v-cli"><option value="">Consumidor final</option>${opcoesLista(clientes, v.cliente_id)}<option value="__novo_cli">+ Cadastrar cliente novo...</option></select>`)}
           ${campo('Data da venda', `<input type="date" id="v-data" value="${esc(v.data)}">`)}
           ${campo('Descrição', `<input id="v-desc" value="${esc(v.descricao)}" placeholder="Ex.: Feira de domingo, pedido do Instagram">`)}
         </div>
@@ -199,7 +240,7 @@
 
     const caixaItens = document.getElementById('v-itens');
     const caixaRecs = document.getElementById('v-recs');
-    const atTotal = () => { document.getElementById('v-total').textContent = 'Total: ' + moeda(total()); };
+    const atTotal = () => { document.getElementById('v-total').textContent = (Number(v.desconto) ? `Desconto ${moeda(v.desconto)} · ` : '') + 'Total: ' + moeda(total()); };
     const desenharItens = () => {
       caixaItens.innerHTML = ed.itens.map((it, i) => `<div class="grade g4" style="align-items:end;margin-top:10px" data-i="${i}">
         ${campo(i === 0 ? 'Peça' : '', `<input data-it="descricao" value="${esc(it.descricao)}" placeholder="Ex.: Hang plant médio">`)}
@@ -238,7 +279,18 @@
     };
     desenharItens(); desenharRecs(); atTotal();
 
-    document.getElementById('v-cli').addEventListener('change', (e) => { v.cliente_id = e.target.value || null; });
+    document.getElementById('v-cli').addEventListener('change', (e) => {
+      if (e.target.value === '__novo_cli') {
+        e.target.value = v.cliente_id || '';
+        App.formCliente(null, (novo) => {
+          clientes.push(novo); clientes.sort((a, b) => a.nome.localeCompare(b.nome));
+          v.cliente_id = novo.id;
+          desenharVenda(ed, clientes, projetos);
+        });
+        return;
+      }
+      v.cliente_id = e.target.value || null;
+    });
     document.getElementById('v-data').addEventListener('input', (e) => { v.data = e.target.value; });
     document.getElementById('v-desc').addEventListener('input', (e) => { v.descricao = e.target.value; });
     document.getElementById('add-item').addEventListener('click', () => { ed.itens.push({ descricao: '', quantidade: 1, valor_unitario: 0 }); desenharItens(); });
@@ -275,7 +327,7 @@
       const bt = document.getElementById('bt-salvar-venda');
       bt.disabled = true;
       try {
-        const dados = { cliente_id: v.cliente_id || null, data: v.data || hojeISO(), descricao: (v.descricao || '').trim() || null, valor_total: total() };
+        const dados = { cliente_id: v.cliente_id || null, data: v.data || hojeISO(), descricao: (v.descricao || '').trim() || null, valor_total: total(), subtotal: r2(total() + Number(v.desconto || 0)) };
         let id = v.id;
         if (id) { const r = await sb.from('vendas').update(dados).eq('id', id); if (r.error) throw r.error; }
         else { const r = await sb.from('vendas').insert(dados).select('id').single(); if (r.error) throw r.error; id = r.data.id; v.id = id; }
@@ -300,11 +352,242 @@
     document.getElementById('bt-salvar-venda').addEventListener('click', async () => { if (!ed.itens.some((i) => i.descricao || Number(i.valor_unitario))) { toast('Adicione pelo menos uma peça.', true); return; } if (await salvarVenda()) App.paginas.venda().catch(erro); });
     const bc = document.getElementById('bt-cancelar');
     if (bc) bc.addEventListener('click', async () => {
-      if (!confirm('Cancelar esta venda? As parcelas a receber deixam de contar.')) return;
+      if (!confirm('Cancelar esta venda? Ela deixa de contar nos totais (vendido, recebido e a receber) e as peças voltam para o estoque.')) return;
       await sb.from('vendas').update({ status: 'cancelada' }).eq('id', v.id);
       await sb.from('recebimentos').delete().eq('venda_id', v.id).eq('status', 'pendente');
       await sb.from('movimentos_pecas').delete().eq('venda_id', v.id);
       toast('Venda cancelada. As peças voltaram para o estoque.'); location.hash = '#/vendas';
+    });
+  }
+
+  /* =================================================================
+     Nova venda: itens + desconto + pagamento em uma ou mais formas
+     (ex.: parte no dinheiro e parte no crédito, ou sinal agora e saldo depois)
+     ================================================================= */
+  const FORMAS_PAG = { ...FORMAS, receber: 'Fica a receber' };
+  function calcDescontoVenda(base, tipo, v) {
+    base = Number(base) || 0; v = Math.max(0, Number(v) || 0);
+    const rs = tipo === 'pct' ? base * v / 100 : v;
+    return { rs: r2(rs), pct: tipo === 'pct' ? v : (base ? (v / base) * 100 : 0), final: r2(base - rs) };
+  }
+
+  function desenharCheckout(ed, clientes, projetos) {
+    const v = ed.venda;
+    const subtotal = () => r2(ed.itens.reduce((s, i) => s + Number(i.quantidade || 0) * Number(i.valor_unitario || 0), 0));
+    const desc = () => calcDescontoVenda(subtotal(), ed.desconto.tipo, ed.desconto.valor);
+    const total = () => Math.max(0, desc().final);
+    const somaPags = () => r2(ed.pags.reduce((s, p) => s + Number(p.valor || 0), 0));
+    const ajustarAuto = () => {
+      // a forma marcada como automática fica sempre com o que falta
+      const auto = ed.pags.find((p) => p.auto);
+      if (!auto) return;
+      const outros = ed.pags.filter((p) => p !== auto).reduce((s, p) => s + Number(p.valor || 0), 0);
+      auto.valor = Math.max(0, r2(total() - outros));
+    };
+    const maxP = maxParcelas();
+
+    area().innerHTML = `
+      <div class="cabecalho"><div><p style="margin:0 0 4px"><a href="#/vendas">← Vendas</a></p><h1>Nova venda</h1></div>
+        <div class="acoes" style="margin:0">${App.carrinho.itens().length ? '<button type="button" class="botao texto" id="bt-esvaziar">Esvaziar carrinho</button>' : ''}
+          ${App.carrinho.origem === 'pecas' ? '<a class="botao sec" href="#/pecas">+ Mais peças</a>' : ''}
+          <button type="button" class="botao" id="bt-registrar">Registrar venda</button></div></div>
+      <section class="card">
+        <h2>Peças</h2>
+        <div id="ck-itens"></div>
+        <div class="add-comp">
+          <select id="add-peca" style="min-width:220px;border:1px solid #cfc4b2;border-radius:8px;padding:8px 10px"><option value="">+ Peça do estoque...</option>${(estado.pecasVenda || []).map((x) => `<option value="${x.id}">${esc(x.nome + (x.variacao ? ' · ' + x.variacao : ''))} (${numero(x.quantidade, 0)})</option>`).join('')}</select>
+          <select id="add-proj" style="min-width:220px;border:1px solid #cfc4b2;border-radius:8px;padding:8px 10px"><option value="">+ Projeto sob medida...</option>${projetos.map((x) => `<option value="${x.id}">${esc(x.nome)}</option>`).join('')}</select>
+          <button type="button" class="botao texto peq" id="add-item">+ Item avulso</button>
+        </div>
+      </section>
+      <section class="card">
+        <h2>Cliente e desconto</h2>
+        <div class="grade g3" style="margin-top:12px">
+          ${campo('Cliente', `<select id="v-cli"><option value="">Consumidor final</option>${opcoesLista(clientes, v.cliente_id)}<option value="__novo_cli">+ Cadastrar cliente novo...</option></select>`)}
+          ${campo('Data da venda', `<input type="date" id="v-data" value="${esc(v.data)}">`)}
+          ${campo('Descrição (opcional)', `<input id="v-desc" value="${esc(v.descricao)}" placeholder="Ex.: Feira de domingo">`)}
+        </div>
+        <div class="grade g3" style="margin-top:12px">
+          ${campo('Desconto na venda em', `<select id="d-tipo">${opcoes({ valor: 'R$ (valor)', pct: '% (porcentagem)' }, ed.desconto.tipo)}</select>`)}
+          ${campo('Desconto', `<div class="com-sufixo"><input type="number" step="any" min="0" id="d-valor" value="${ed.desconto.valor || ''}"><span id="d-suf">${ed.desconto.tipo === 'pct' ? '%' : 'R$'}</span></div>`)}
+          <div class="calculo" id="d-calc" style="align-self:end"></div>
+        </div>
+      </section>
+      <section class="card">
+        <h2>Pagamento</h2><p class="sub">Pode dividir em mais de uma forma: parte no dinheiro e parte no crédito, ou parte agora e o resto a receber.</p>
+        <div id="ck-pags"></div>
+        <div class="add-comp">
+          <button type="button" class="botao sec peq" id="add-pag">+ Outra forma de pagamento</button>
+          <button type="button" class="botao texto peq" id="pag-sinal">Sinal + saldo (${numero((estado.perfil || {}).sinal_pct ?? 50)}%)</button>
+        </div>
+        <div class="resumo-venda" id="ck-resumo"></div>
+      </section>`;
+
+    const caixaItens = document.getElementById('ck-itens');
+    const caixaPags = document.getElementById('ck-pags');
+    const estoqueDe = (it) => { const pc = (estado.pecasVenda || []).find((x) => x.id === it.peca_id); return pc ? Number(pc.quantidade) : null; };
+
+    const resumo = () => {
+      ajustarAuto();
+      caixaPags.querySelectorAll('[data-pv]').forEach((el) => { const p = ed.pags[Number(el.dataset.pv)]; if (p && p.auto && document.activeElement !== el) el.value = p.valor; });
+      caixaPags.querySelectorAll('[data-taxa]').forEach((el) => {
+        const p = ed.pags[Number(el.dataset.taxa)];
+        if (p.forma === 'receber') { el.innerHTML = 'fica em A receber'; return; }
+        const tx = taxaDe(p.forma, p.parcelas);
+        el.innerHTML = tx ? `taxa ${numero(tx)}% · recebe ${moeda(Number(p.valor || 0) * (1 - tx / 100))}` : 'sem taxa';
+      });
+      const cd = desc();
+      document.getElementById('d-suf').textContent = ed.desconto.tipo === 'pct' ? '%' : 'R$';
+      document.getElementById('d-calc').innerHTML = cd.rs ? (cd.rs > subtotal() ? '<span style="color:var(--perigo)">O desconto é maior que o subtotal.</span>' : `Desconto de <strong>${moeda(cd.rs)}</strong> (${numero(cd.pct, 1)}%)`) : 'Sem desconto.';
+      const agora = ed.pags.filter((p) => p.forma !== 'receber').reduce((s, p) => s + Number(p.valor || 0), 0);
+      const liq = ed.pags.filter((p) => p.forma !== 'receber').reduce((s, p) => s + Number(p.valor || 0) * (1 - taxaDe(p.forma, p.parcelas) / 100), 0);
+      const dif = r2(total() - somaPags());
+      document.getElementById('ck-resumo').innerHTML = `
+        <div><div class="rot">Subtotal</div><div class="val">${moeda(subtotal())}</div></div>
+        ${cd.rs ? `<div><div class="rot">Desconto</div><div class="val">- ${moeda(cd.rs)}</div></div>` : ''}
+        <div><div class="rot">Total</div><div class="val">${moeda(total())}</div></div>
+        <div><div class="rot">Recebe agora</div><div class="val">${moeda(agora)}</div></div>
+        <div><div class="rot">Você recebe (sem taxas)</div><div class="val">${moeda(liq)}</div></div>
+        ${Math.abs(dif) > 0.009 ? `<div style="background:#fbe3d6"><div class="rot">${dif > 0 ? 'Falta distribuir' : 'Passou do total'}</div><div class="val" style="color:var(--perigo)">${moeda(Math.abs(dif))}</div></div>` : ''}`;
+    };
+
+    const desenharItens = () => {
+      caixaItens.innerHTML = ed.itens.length ? ed.itens.map((it, i) => {
+        const est = estoqueDe(it);
+        return `<div class="grade g4" style="align-items:end;margin-top:10px" data-i="${i}">
+        ${campo(i === 0 ? 'Peça' : '', `<input data-it="descricao" value="${esc(it.descricao)}" placeholder="Ex.: Hang plant médio">`, '', '')}
+        ${campo(i === 0 ? 'Quantidade' : '', `<input type="number" step="1" min="1" data-it="quantidade" value="${it.quantidade ?? 1}">`)}
+        ${campo(i === 0 ? 'Valor unitário' : '', `<div class="com-sufixo"><input type="number" step="any" data-it="valor_unitario" value="${it.valor_unitario ?? ''}"><span>R$</span></div>`)}
+        <div style="display:flex;align-items:center;gap:8px;padding-bottom:8px"><strong data-linha>${moeda(Number(it.quantidade || 0) * Number(it.valor_unitario || 0))}</strong><button type="button" class="botao texto peq" data-tirar-item>Remover</button></div>
+        ${est !== null && Number(it.quantidade) > est ? `<div style="grid-column:1/-1;color:var(--perigo);font-size:13px">Só ${numero(est, 0)} em estoque.</div>` : ''}</div>`;
+      }).join('') : '<p class="ajuda" style="color:var(--texto-2)">Nenhuma peça ainda. Escolha abaixo ou pelo Vender das peças prontas.</p>';
+      caixaItens.querySelectorAll('[data-i]').forEach((row) => {
+        const it = ed.itens[Number(row.dataset.i)];
+        row.querySelectorAll('[data-it]').forEach((el) => el.addEventListener('input', () => {
+          it[el.dataset.it] = el.type === 'number' ? valorNum(el.value) : el.value;
+          row.querySelector('[data-linha]').textContent = moeda(Number(it.quantidade || 0) * Number(it.valor_unitario || 0));
+          resumo();
+        }));
+        row.querySelector('[data-tirar-item]').addEventListener('click', () => { ed.itens.splice(Number(row.dataset.i), 1); desenharItens(); resumo(); });
+      });
+    };
+
+    const desenharPags = () => {
+      caixaPags.innerHTML = ed.pags.map((p, i) => `<div class="pag-linha" data-p="${i}">
+        ${campo(i === 0 ? 'Forma' : '', `<select data-pc="forma">${opcoes(FORMAS_PAG, p.forma)}</select>`)}
+        ${p.forma === 'credito' ? campo(i === 0 ? 'Parcelas' : '', `<select data-pc="parcelas">${Array.from({ length: maxP }, (_, k) => `<option value="${k + 1}" ${Number(p.parcelas) === k + 1 ? 'selected' : ''}>${k + 1}x</option>`).join('')}</select>`)
+          : p.forma === 'receber' ? campo(i === 0 ? 'Vencimento' : '', `<input type="date" data-pc="vencimento" value="${esc(p.vencimento || '')}">`) : '<div></div>'}
+        ${campo(i === 0 ? 'Valor' : '', `<div class="com-sufixo"><input type="number" step="any" min="0" data-pc="valor" data-pv="${i}" value="${p.valor ?? ''}"><span>R$</span></div>`)}
+        <div class="ajuda" data-taxa="${i}" style="padding-bottom:10px;font-size:13px;color:var(--texto-2)"></div>
+        <div style="padding-bottom:6px">${ed.pags.length > 1 ? '<button type="button" class="botao texto peq" data-tirar-pag>Remover</button>' : ''}</div>
+      </div>`).join('');
+      caixaPags.querySelectorAll('[data-p]').forEach((row) => {
+        const p = ed.pags[Number(row.dataset.p)];
+        row.querySelectorAll('[data-pc]').forEach((el) => el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => {
+          const k = el.dataset.pc;
+          if (k === 'valor') {
+            p.valor = valorNum(el.value) || 0;
+            // quem digitou o valor deixa de ser automática; a automática passa para outra linha
+            if (p.auto) { p.auto = false; const outra = ed.pags.find((x) => x !== p); if (outra) outra.auto = true; }
+            resumo(); return;
+          }
+          p[k] = k === 'parcelas' ? Number(el.value) : el.value || null;
+          if (k === 'forma') { if (p.forma === 'receber' && !p.vencimento) p.vencimento = null; desenharPags(); }
+          resumo();
+        }));
+        const t = row.querySelector('[data-tirar-pag]');
+        if (t) t.addEventListener('click', () => {
+          const eraAuto = p.auto;
+          ed.pags.splice(Number(row.dataset.p), 1);
+          if (eraAuto || !ed.pags.some((x) => x.auto)) ed.pags[ed.pags.length - 1].auto = true;
+          desenharPags(); resumo();
+        });
+      });
+      resumo();
+    };
+    desenharItens(); desenharPags();
+
+    document.getElementById('d-tipo').addEventListener('change', (e) => { ed.desconto.tipo = e.target.value; resumo(); });
+    document.getElementById('d-valor').addEventListener('input', (e) => { ed.desconto.valor = valorNum(e.target.value) || 0; resumo(); });
+    document.getElementById('v-cli').addEventListener('change', (e) => {
+      if (e.target.value === '__novo_cli') {
+        e.target.value = v.cliente_id || '';
+        App.formCliente(null, (novo) => {
+          clientes.push(novo); clientes.sort((a, b) => a.nome.localeCompare(b.nome));
+          v.cliente_id = novo.id;
+          const op = document.createElement('option'); op.value = novo.id; op.textContent = novo.nome;
+          e.target.insertBefore(op, e.target.lastElementChild); e.target.value = novo.id;
+        });
+        return;
+      }
+      v.cliente_id = e.target.value || null;
+    });
+    document.getElementById('v-data').addEventListener('input', (e) => { v.data = e.target.value; });
+    document.getElementById('v-desc').addEventListener('input', (e) => { v.descricao = e.target.value; });
+    document.getElementById('add-item').addEventListener('click', () => { ed.itens.push({ descricao: '', quantidade: 1, valor_unitario: 0 }); desenharItens(); resumo(); });
+    document.getElementById('add-peca').addEventListener('change', (e) => {
+      const p = (estado.pecasVenda || []).find((x) => x.id === e.target.value);
+      if (!p) return;
+      const preco = (Number(p.preco_promocional) > 0 && Number(p.preco_promocional) < Number(p.preco_venda) ? Number(p.preco_promocional) : Number(p.preco_venda)) || 0;
+      const igual = ed.itens.find((i) => i.peca_id === p.id && Number(i.valor_unitario) === preco);
+      if (igual) igual.quantidade = Number(igual.quantidade || 0) + 1;
+      else ed.itens.push({ peca_id: p.id, descricao: p.nome + (p.variacao ? ' · ' + p.variacao : ''), quantidade: 1, valor_unitario: preco });
+      e.target.value = ''; desenharItens(); resumo();
+    });
+    document.getElementById('add-proj').addEventListener('change', (e) => {
+      const p = projetos.find((x) => x.id === e.target.value);
+      if (!p) return;
+      ed.itens.push({ projeto_id: p.id, descricao: p.nome, quantidade: 1, valor_unitario: (p.precificacoes && p.precificacoes[0] && Number(p.precificacoes[0].preco_final)) || 0 });
+      e.target.value = ''; desenharItens(); resumo();
+    });
+    document.getElementById('add-pag').addEventListener('click', () => {
+      ed.pags.forEach((p) => { p.auto = false; });
+      ed.pags.push({ forma: ed.pags.some((p) => p.forma === 'dinheiro') ? 'credito' : 'dinheiro', parcelas: 1, valor: 0, vencimento: null, auto: true });
+      desenharPags();
+    });
+    document.getElementById('pag-sinal').addEventListener('click', () => {
+      const sinal = Number((estado.perfil || {}).sinal_pct ?? 50);
+      ed.pags = [{ forma: 'pix', parcelas: 1, valor: r2(total() * sinal / 100), vencimento: null, auto: false }, { forma: 'receber', parcelas: 1, valor: 0, vencimento: null, auto: true }];
+      desenharPags();
+    });
+    const be = document.getElementById('bt-esvaziar');
+    if (be) be.addEventListener('click', () => { if (!confirm('Tirar todas as peças do carrinho?')) return; App.carrinho.limpar(); ed.itens = []; desenharItens(); resumo(); be.remove(); });
+
+    document.getElementById('bt-registrar').addEventListener('click', async (ev) => {
+      const bt = ev.currentTarget;
+      const itens = ed.itens.filter((i) => i.descricao || Number(i.valor_unitario));
+      if (!itens.length) { toast('Adicione pelo menos uma peça.', true); return; }
+      const cd = desc();
+      if (cd.rs > subtotal()) { toast('O desconto é maior que o subtotal.', true); return; }
+      ajustarAuto();
+      const pags = ed.pags.filter((p) => Number(p.valor) > 0);
+      if (Math.abs(r2(total() - pags.reduce((s, p) => s + Number(p.valor || 0), 0))) > 0.009) { toast(`Os pagamentos somam ${moeda(somaPags())}, mas o total é ${moeda(total())}.`, true); return; }
+      const semEstoque = itens.filter((i) => i.peca_id && estoqueDe(i) !== null && Number(i.quantidade) > estoqueDe(i));
+      if (semEstoque.length && !confirm(`Sem estoque suficiente: ${semEstoque.map((i) => i.descricao).join(', ')}. Registrar mesmo assim?`)) return;
+      bt.disabled = true;
+      try {
+        const data = v.data || hojeISO();
+        const descricao = (v.descricao || '').trim() || (itens.length === 1 ? itens[0].descricao + (Number(itens[0].quantidade) > 1 ? ` (${itens[0].quantidade})` : '') : `${itens[0].descricao} e mais ${itens.length - 1}`);
+        const r = await sb.from('vendas').insert({ cliente_id: v.cliente_id || null, data, descricao, valor_total: total(), subtotal: subtotal(), desconto: cd.rs || 0 }).select('id').single();
+        if (r.error) throw r.error;
+        const id = r.data.id;
+        const linhas = itens.map((i) => ({ venda_id: id, projeto_id: i.projeto_id || null, peca_id: i.peca_id || null, descricao: i.descricao || null, quantidade: Number(i.quantidade) || 1, valor_unitario: Number(i.valor_unitario) || 0 }));
+        const ri = await sb.from('venda_itens').insert(linhas); if (ri.error) throw ri.error;
+        const recs = pags.map((p, k) => {
+          const valor = r2(p.valor);
+          if (p.forma === 'receber') return { venda_id: id, numero: k + 1, descricao: 'A receber', vencimento: p.vencimento || null, valor };
+          const n = p.forma === 'credito' ? Number(p.parcelas) || 1 : null, tx = taxaDe(p.forma, n);
+          return { venda_id: id, numero: k + 1, descricao: FORMAS[p.forma] + (n ? ` ${n}x` : ''), vencimento: data, valor, status: 'recebido', recebido_em: data, forma: p.forma, parcelas_cartao: n, taxa_pct: tx, valor_liquido: r2(valor - valor * tx / 100) };
+        });
+        if (recs.length) { const rr = await sb.from('recebimentos').insert(recs); if (rr.error) throw rr.error; }
+        const movs = linhas.filter((i) => i.peca_id).map((i) => ({ peca_id: i.peca_id, tipo: 'venda', quantidade: -Math.abs(i.quantidade), venda_id: id }));
+        if (movs.length) { const rm = await sb.from('movimentos_pecas').insert(movs); if (rm.error) throw rm.error; }
+        await sb.from('vendas').update({ status: recs.length && recs.every((x) => x.status === 'recebido') ? 'quitada' : 'aberta' }).eq('id', id);
+        App.carrinho.limpar();
+        const origem = App.carrinho.origem; App.carrinho.origem = null;
+        toast('Venda registrada.' + (movs.length ? ' Estoque atualizado.' : ''));
+        location.hash = origem === 'pecas' ? '#/pecas' : '#/venda/' + id;
+      } catch (e) { erro(e); } finally { bt.disabled = false; }
     });
   }
 
@@ -336,7 +619,7 @@
     const ini = primeiroDia(ym), fim = ultimoDia(ym), ano = ym.slice(0, 4);
     const [vendasAno, recsMes, pend, despMes, despPend, cats] = await Promise.all([
       sb.from('vendas').select('data, valor_total, status').gte('data', ano + '-01-01').lte('data', ano + '-12-31').neq('status', 'cancelada'),
-      sb.from('recebimentos').select('*, vendas(descricao, clientes(nome))').eq('status', 'recebido').gte('recebido_em', ini).lte('recebido_em', fim),
+      sb.from('recebimentos').select('*, vendas(descricao, status, clientes(nome))').eq('status', 'recebido').gte('recebido_em', ini).lte('recebido_em', fim),
       sb.from('recebimentos').select('*, vendas(descricao, status, clientes(nome))').eq('status', 'pendente').order('vencimento', { nullsFirst: false }),
       sb.from('despesas').select('*').gte('vencimento', ini).lte('vencimento', fim).order('vencimento'),
       sb.from('despesas').select('*').eq('status', 'pendente').lt('vencimento', ini),
@@ -346,6 +629,7 @@
     const catDe = (id) => categorias.find((c) => c.id === id) || {};
     const fatMes = (vendasAno.data || []).filter((v) => v.data >= ini && v.data <= fim).reduce((s, v) => s + Number(v.valor_total || 0), 0);
     const fatAno = (vendasAno.data || []).reduce((s, v) => s + Number(v.valor_total || 0), 0);
+    recsMes.data = (recsMes.data || []).filter((r) => !r.vendas || r.vendas.status !== 'cancelada');
     const recebido = (recsMes.data || []).reduce((s, r) => s + Number(r.valor_liquido ?? r.valor ?? 0), 0);
     const taxas = (recsMes.data || []).reduce((s, r) => s + Number(r.valor || 0) - Number(r.valor_liquido ?? r.valor ?? 0), 0);
     const aReceber = (pend.data || []).filter((r) => !r.vendas || r.vendas.status !== 'cancelada');
@@ -388,7 +672,7 @@
             <div class="acoes" style="margin:0"><a class="botao texto peq" href="#/nota/nova">Nota de compra</a><button type="button" class="botao texto peq" id="bt-fixas">Despesas fixas</button><button type="button" class="botao sec peq" id="bt-prolabore">+ Pró-labore</button><button type="button" class="botao peq" id="bt-despesa">+ Despesa</button></div></div>
           ${atrasadas.length ? `<div class="aviso" style="margin-top:10px">${atrasadas.length} despesa(s) de meses anteriores ainda não paga(s): ${moeda(atrasadas.reduce((s, d) => s + Number(d.valor || 0), 0))}.</div>` : ''}
           ${despesas.length ? `<div class="linhas" style="margin-top:12px">${despesas.map((d) => `<div style="align-items:center;padding:6px 0;border-bottom:1px solid var(--linha)">
-            <span>${esc(d.descricao)}<br><span style="font-size:12px;color:var(--texto-2);font-weight:400">${esc(catDe(d.categoria_id).nome || '')} · ${d.status === 'pago' ? 'pago em ' + dataBR(d.pago_em) : `<span class="${d.vencimento < hoje ? 'atrasado' : ''}">vence ${dataBR(d.vencimento)}</span>`}</span></span>
+            <span>${esc(d.descricao)}${d.despesa_fixa_id ? ' <span class="selo" style="font-size:11px">fixa</span>' : d.parcelas_total ? ' <span class="selo" style="font-size:11px">parcelada</span>' : ''}<br><span style="font-size:12px;color:var(--texto-2);font-weight:400">${esc(catDe(d.categoria_id).nome || '')} · ${d.status === 'pago' ? 'pago em ' + dataBR(d.pago_em) : `<span class="${d.vencimento < hoje ? 'atrasado' : ''}">vence ${dataBR(d.vencimento)}</span>`}</span></span>
             <span style="display:flex;gap:6px;align-items:center">${moeda(d.valor)}${d.status === 'pendente' ? `<button type="button" class="botao sec peq" data-pagar="${d.id}">Paguei</button>` : ''}<button type="button" class="botao texto peq" data-editar-desp="${d.id}">Editar</button></span></div>`).join('')}</div>` : '<p class="ajuda" style="color:var(--texto-2);margin-top:12px">Nenhuma despesa neste mês.</p>'}
           ${Object.keys(porCat).length ? `<h3 style="margin:18px 0 8px">Para onde foi o dinheiro</h3>${Object.entries(porCat).sort((a, b) => b[1] - a[1]).map(([n, v]) => `<div style="display:grid;grid-template-columns:130px 1fr 90px;gap:8px;align-items:center;font-size:13px;margin-bottom:6px"><span>${esc(n)}</span><span style="background:var(--creme-2);border-radius:4px;height:12px"><span style="display:block;height:12px;border-radius:4px;background:var(--terracota);width:${(v / maxCat) * 100}%"></span></span><span style="text-align:right;font-weight:700">${moeda(v)}</span></div>`).join('')}` : ''}
         </section>
@@ -436,12 +720,45 @@
           ${campo('Valor', `<div class="com-sufixo"><input type="number" step="any" name="valor" value="${d.valor ?? ''}"><span>R$</span></div>`)}
           ${campo(retirada ? 'Data' : 'Vencimento', `<input type="date" name="vencimento" value="${esc(d.vencimento || hojeISO())}">`)}
         </div>
-        ${retirada ? '<input type="hidden" name="pago" value="on">' : `<label style="display:flex;gap:8px;align-items:center;margin-top:14px"><input type="checkbox" name="pago" ${d.status === 'pago' ? 'checked' : ''}> Já paguei</label>`}
+        ${!retirada && !d.id ? `<div style="margin-top:14px">
+          <div class="campo"><label>Como é essa despesa?</label>
+            <div class="opcoes-linha" role="radiogroup">
+              <label><input type="radio" name="recorrencia" value="pontual" checked> Pontual <span>(uma vez)</span></label>
+              <label><input type="radio" name="recorrencia" value="fixa"> Fixa <span>(todo mês)</span></label>
+              <label><input type="radio" name="recorrencia" value="parcelada"> Parcelada</label>
+            </div>
+          </div>
+          <div id="bloco-parcelas" class="grade g2" style="margin-top:10px;display:none">
+            ${campo('Em quantas vezes', '<div class="com-sufixo"><input type="number" name="parcelas" min="2" max="48" step="1" value="2"><span>x</span></div>')}
+            ${campo('O valor informado é', `<select name="valor_e">${opcoes({ total: 'O total da compra', parcela: 'O valor de cada parcela' }, 'total')}</select>`)}
+          </div>
+          <div class="calculo" id="calc-recorrencia" style="margin-top:10px;display:none"></div>
+        </div>` : ''}
+        ${!retirada && d.id && (d.despesa_fixa_id || d.parcelas_total) ? `<p class="ajuda" style="margin:12px 0 0;color:var(--texto-2)">${d.despesa_fixa_id ? 'Despesa fixa: esta é a conta de um mês. Para mudar ou parar as próximas, use "Despesas fixas".' : `Parcela ${d.parcela_num} de ${d.parcelas_total}. As outras parcelas não mudam.`}</p>` : ''}
+        ${retirada ? '<input type="hidden" name="pago" value="on">' : `<label style="display:flex;gap:8px;align-items:center;margin-top:14px"><input type="checkbox" name="pago" ${d.status === 'pago' ? 'checked' : ''}> <span id="txt-pago">Já paguei</span></label>`}
         ${!retirada && !d.id ? `<div id="bloco-material" style="margin-top:14px;display:none"><div class="grade g2">
           ${campo('Material comprado', `<select name="material_id"><option value="">Não somar no estoque</option>${opcoesLista(materiais || [], null, App.nomeMaterial)}</select>`, '', 'Escolha o material para somar a quantidade comprada no estoque.')}
           ${campo('Quantidade comprada', `<input type="number" step="any" name="quantidade_material" placeholder="metros, gramas ou unidades">`)}
         </div></div>` : ''}`,
       aoAbrir: (form) => {
+        const rec = form.querySelectorAll('[name=recorrencia]');
+        if (rec.length) {
+          const ver = () => {
+            const tipo = form.querySelector('[name=recorrencia]:checked').value;
+            document.getElementById('bloco-parcelas').style.display = tipo === 'parcelada' ? '' : 'none';
+            const calc = document.getElementById('calc-recorrencia');
+            const v = valorNum(form.valor.value) || 0;
+            const dia = Number((form.vencimento.value || hojeISO()).slice(8, 10));
+            document.getElementById('txt-pago').textContent = tipo === 'pontual' ? 'Já paguei' : tipo === 'fixa' ? 'Já paguei a deste mês' : 'Já paguei a 1ª parcela';
+            if (tipo === 'fixa') { calc.style.display = ''; calc.innerHTML = `Entra todo mês no dia <strong>${dia}</strong>, com <strong>${moeda(v)}</strong>. Para mudar ou parar depois, use <em>Despesas fixas</em>.`; }
+            else if (tipo === 'parcelada') {
+              const n = Math.min(48, Math.max(2, Math.round(valorNum(form.parcelas.value) || 2)));
+              const parc = form.valor_e.value === 'total' ? v / n : v, total = form.valor_e.value === 'total' ? v : v * n;
+              calc.style.display = ''; calc.innerHTML = `<strong>${n}x de ${moeda(r2(parc))}</strong> · total ${moeda(r2(total))}. Uma parcela por mês, a partir do vencimento.`;
+            } else calc.style.display = 'none';
+          };
+          form.addEventListener('input', ver); form.addEventListener('change', ver); ver();
+        }
         const bloco = document.getElementById('bloco-material');
         if (bloco && form.categoria_id) {
           const ver = () => { bloco.style.display = catMaterial && form.categoria_id.value === catMaterial.id ? 'block' : 'none'; };
@@ -454,7 +771,31 @@
         if (!dados.descricao || !dados.valor) throw new Error('Informe a descrição e o valor.');
         const matId = f.get('material_id'), qtd = valorNum(f.get('quantidade_material'));
         if (matId && qtd) { dados.material_id = matId; dados.quantidade_material = qtd; }
-        const r = d.id ? await sb.from('despesas').update(dados).eq('id', d.id) : await sb.from('despesas').insert(dados);
+        const tipo = !d.id && !retirada ? (f.get('recorrencia') || 'pontual') : 'pontual';
+        let r;
+        if (d.id) r = await sb.from('despesas').update(dados).eq('id', d.id);
+        else if (tipo === 'fixa') {
+          const dia = Number(dados.vencimento.slice(8, 10)) || 10;
+          const fx = await sb.from('despesas_fixas').insert({ descricao: dados.descricao, categoria_id: dados.categoria_id, valor: dados.valor, dia_vencimento: dia }).select('id').single();
+          if (fx.error) throw fx.error;
+          r = await sb.from('despesas').insert({ ...dados, despesa_fixa_id: fx.data.id, mes_ref: dados.vencimento.slice(0, 8) + '01' });
+        } else if (tipo === 'parcelada') {
+          const n = Math.min(48, Math.max(2, Math.round(valorNum(f.get('parcelas')) || 2)));
+          const total = f.get('valor_e') === 'parcela' ? r2(dados.valor * n) : dados.valor;
+          const base = Math.floor((total / n) * 100) / 100;
+          const grupo = (crypto.randomUUID && crypto.randomUUID()) || null;
+          const [a, m, dd] = dados.vencimento.split('-').map(Number);
+          const linhas = Array.from({ length: n }, (_, k) => {
+            const ult = new Date(a, m - 1 + k + 1, 0).getDate();
+            const venc = new Date(a, m - 1 + k, Math.min(dd, ult));
+            const iso = `${venc.getFullYear()}-${String(venc.getMonth() + 1).padStart(2, '0')}-${String(venc.getDate()).padStart(2, '0')}`;
+            const valor = k === n - 1 ? r2(total - base * (n - 1)) : base;
+            const primeira = k === 0;
+            return { ...dados, descricao: `${dados.descricao} (${k + 1}/${n})`, valor, vencimento: iso, status: primeira ? dados.status : 'pendente', pago_em: primeira ? dados.pago_em : null,
+              parcela_num: k + 1, parcelas_total: n, grupo_parcelas: grupo, material_id: primeira ? dados.material_id : null, quantidade_material: primeira ? dados.quantidade_material : null };
+          });
+          r = await sb.from('despesas').insert(linhas);
+        } else r = await sb.from('despesas').insert(dados);
         if (r.error) throw r.error;
         if (!d.id && matId && qtd) {
           const { data: m } = await sb.from('materiais').select('estoque_atual').eq('id', matId).single();
@@ -473,7 +814,7 @@
       titulo: 'Despesas fixas',
       textoSalvar: 'Adicionar',
       corpo: `
-        <p class="ajuda" style="margin:0 0 12px;color:var(--texto-2)">Contas que se repetem todo mês: energia, internet, aluguel, DAS do MEI. Elas entram sozinhas no financeiro de cada mês.</p>
+        <p class="ajuda" style="margin:0 0 12px;color:var(--texto-2)">Contas que se repetem todo mês, de qualquer categoria: energia, internet, aluguel, marketing, DAS do MEI. Elas entram sozinhas no financeiro de cada mês.</p>
         ${fixas.length ? `<div class="linhas" style="margin-bottom:16px">${fixas.map((f) => `<div style="align-items:center;padding:6px 0;border-bottom:1px solid var(--linha);${f.ativo ? '' : 'opacity:.5'}"><span>${esc(f.descricao)}<br><span style="font-size:12px;color:var(--texto-2);font-weight:400">dia ${f.dia_vencimento} · ${esc((categorias.find((c) => c.id === f.categoria_id) || {}).nome || '')}</span></span><span style="display:flex;gap:6px;align-items:center">${moeda(f.valor)}<button type="button" class="botao texto peq" data-alt-fixa="${f.id}" data-ativo="${f.ativo}">${f.ativo ? 'Parar' : 'Retomar'}</button></span></div>`).join('')}
           <div class="total"><span>Total por mês</span><span>${moeda(fixas.filter((f) => f.ativo).reduce((s, f) => s + Number(f.valor || 0), 0))}</span></div></div>` : ''}
         <h3 style="margin:0 0 8px">Nova despesa fixa</h3>
