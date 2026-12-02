@@ -16,12 +16,17 @@
     const p = ctx.perfil || {};
     const nomeMat = (m) => App.nomeMaterial(m);
     const L = [];
-    L.push(`Configurações: hora R$ ${p.valor_hora || 0}; margem ${p.margem_padrao_pct || 0}%; taxa ${p.taxa_maquininha_pct || 0}%; imposto ${p.imposto_pct || 0}%; sobra por fio ${p.sobra_por_fio_cm ?? 10} cm; ganchos: espaço ${p.esp_min_padrao ?? 9} a ${p.esp_max_padrao ?? 10} cm, margem ${p.margem_vao_cm ?? 2.5} cm, ponta ${p.ponta_cm ?? 20} cm, acabamento ${p.acabamento_gancho_m ?? 1} m por gancho.`);
+    L.push(`Configurações: hora R$ ${p.valor_hora || 0}; margem ${p.margem_padrao_pct || 0}%; taxa ${p.taxa_maquininha_pct || 0}%; imposto ${p.imposto_pct || 0}%; sobra por cordão ${p.sobra_por_fio_cm ?? 10} cm; ganchos: espaço ${p.esp_min_padrao ?? 9} a ${p.esp_max_padrao ?? 10} cm, margem ${p.margem_vao_cm ?? 2.5} cm, ponta ${p.ponta_cm ?? 20} cm, acabamento ${p.acabamento_gancho_m ?? 1} m por gancho.`);
     L.push('Materiais (id | descrição | unidade | custo por unidade):');
     ctx.materiais.forEach((m) => L.push(`- ${m.id} | ${nomeMat(m)} | ${m.unidade_consumo} | R$ ${Number(m.custo_por_unidade || 0).toFixed(4)}`));
     if (!ctx.materiais.length) L.push('- (nenhum material cadastrado)');
     L.push('Tramas (id | nome | tipo | medidas):');
-    ctx.tramas.forEach((t) => L.push(`- ${t.id} | ${t.nome} | ${t.tipo}${t.tipo === 'geral' ? ` | ${t.largura_trama_cm} cm, ${t.fios_por_trama} fios, ${t.rendimento_metros} m fazem ${t.rendimento_cm} cm` : ''}`));
+    const medTrama = (t) => {
+      const v = t.usa_vertical !== false ? `vertical: ${t.largura_trama_cm} cm, ${t.fios_por_trama} cordões, ${t.rendimento_metros} m fazem ${t.rendimento_cm} cm` : '';
+      const h = t.usa_horizontal ? `horizontal: ${t.largura_trama_h_cm} cm, ${t.fios_por_trama_h} cordões, ${t.rendimento_metros_h} m fazem ${t.rendimento_cm_h} cm` : '';
+      return [v, h].filter(Boolean).join(' + ');
+    };
+    App.semSubstituidos(ctx.tramas).forEach((t) => L.push(`- ${t.id} | ${t.nome} | ${t.tipo}${t.tipo === 'geral' ? ` | ${medTrama(t)}` : ''}${t.espessura_mm ? ` | ${t.espessura_mm} mm` : ''}`));
     L.push('Nós (id | nome): ' + ctx.nos.map((n) => `${n.id} | ${n.nome}`).join('; '));
     L.push('Tipos de peça (id | nome | família): ' + ctx.categorias.map((c) => `${c.id} | ${c.nome} | ${c.familia || 'livre'}`).join('; '));
     L.push('Clientes (id | nome | cidade): ' + ctx.clientes.slice(0, 80).map((c) => `${c.id} | ${c.nome} | ${c.cidade || ''}`).join('; '));

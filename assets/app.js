@@ -217,6 +217,10 @@
 
   const ehAdmin = () => estado.perfil && estado.perfil.papel === 'admin';
   const ehMeu = (registro) => registro.artesa_id === estado.sessao.user.id;
+  // Base que a artesã editou vira cópia dela ("Meu") e a base some das listas dela.
+  // Se ela desativar a cópia, a base volta a aparecer.
+  const semSubstituidos = (lista) => lista.filter((x) => !lista.some((o) => o.substitui_id === x.id && o.ativo !== false));
+  const viraMinha = (r) => !!(r && r.id && !ehMeu(r) && !ehAdmin());
 
   /* ---------------------------------------------------------------
      Login
@@ -739,7 +743,7 @@
             <td class="num">${numero(m.estoque_atual)} ${esc(m.unidade_consumo)}s${Number(m.estoque_minimo) > 0 && Number(m.estoque_atual) <= Number(m.estoque_minimo) ? '<br><span class="selo" style="background:#faeeda;color:#633806">Acabando</span>' : ''}</td>
             <td style="white-space:nowrap"><button type="button" class="botao texto peq" data-editar="${m.id}">Editar</button>${botaoAtivo('materiais', m)}</td>
           </tr>`).join('')}</tbody></table></div>`
-        : '<div class="vazio">Nenhum material ainda. Cadastre as cordas, fios e acessórios que você usa, com o preço que paga.</div>'}`;
+        : '<div class="vazio">Nenhum material ainda. Cadastre as cordas, cordões e acessórios que você usa, com o preço que paga.</div>'}`;
     if (!document.getElementById('novo-material')) return;
     document.getElementById('novo-material').addEventListener('click', () => formMaterial(null, recarregar));
     raiz.querySelectorAll('[data-editar]').forEach((b) => b.addEventListener('click', () => formMaterial(lista.find((x) => x.id === b.dataset.editar), recarregar)));
@@ -765,7 +769,7 @@
           ${campo('Rende', numeroCom('quantidade_por_compra', m.quantidade_por_compra, '', 'min="0" required'), 'Quanto vem em cada compra.')}
         </div>
         <div class="grade g2" style="margin-top:14px">
-          ${campo('Usado em', `<select name="unidade_consumo">${opcoes(UNIDADES_CONSUMO, m.unidade_consumo)}</select>`, 'Fios: metro. Kg sem metragem conhecida: grama. Acessórios: unidade.')}
+          ${campo('Usado em', `<select name="unidade_consumo">${opcoes(UNIDADES_CONSUMO, m.unidade_consumo)}</select>`, 'Cordões: metro. Kg sem metragem conhecida: grama. Acessórios: unidade.')}
           <div class="calculo" id="calc-custo" style="align-self:end"></div>
         </div>
         <h3 style="margin:20px 0 10px">Estoque</h3>
@@ -822,15 +826,22 @@
   async function abaTramas(raiz) {
     const { data, error } = await filtrarAtivos(sb.from('tramas').select('*').order('tipo').order('nome'));
     if (error) throw error;
-    const lista = data || [];
+    const lista = semSubstituidos(data || []);
     const recarregar = () => abaTramas(raiz).catch(erro);
     const resumo = (t) => {
       if (t.tipo !== 'geral') return `<span style="color:var(--texto-2)">${esc(t.descricao || 'Regra de vão calculada pelo sistema.')}</span>`;
-      const partes = [];
-      if (t.largura_trama_cm) partes.push(`${numero(t.largura_trama_cm)} cm de largura`);
-      if (t.fios_por_trama) partes.push(`${t.fios_por_trama} fios`);
-      if (t.rendimento_metros && t.rendimento_cm) partes.push(`${numero(t.rendimento_metros)} m de fio fazem ${numero(t.rendimento_cm)} cm`);
-      return partes.join(' · ') || '-';
+      const dir = (rot, l, f, rm, rc) => {
+        const partes = [];
+        if (l) partes.push(`${numero(l)} cm`);
+        if (f) partes.push(`${f} cordões`);
+        if (rm && rc) partes.push(`${numero(rm)} m de cordão fazem ${numero(rc)} cm`);
+        return partes.length ? `${rot ? `<strong>${rot}:</strong> ` : ''}${partes.join(' · ')}` : '';
+      };
+      const v = t.usa_vertical !== false, h = !!t.usa_horizontal;
+      const linhas = [];
+      if (v) linhas.push(dir(h ? 'Vertical' : '', t.largura_trama_cm, t.fios_por_trama, t.rendimento_metros, t.rendimento_cm));
+      if (h) linhas.push(dir(v ? 'Horizontal' : 'Só horizontal', t.largura_trama_h_cm, t.fios_por_trama_h, t.rendimento_metros_h, t.rendimento_cm_h));
+      return linhas.filter(Boolean).join('<br>') || '-';
     };
     raiz.innerHTML = `
       <div class="acoes" style="margin:0 0 14px;justify-content:space-between;align-items:center">
@@ -846,7 +857,7 @@
             <td>${esc(nomeTipo(t.tipo_material_id))}${t.espessura_mm ? ' ' + numero(t.espessura_mm) + ' mm' : ''}</td>
             <td>${resumo(t)}</td>
             <td>${seloOrigem(t)}</td>
-            <td style="white-space:nowrap">${(ehMeu(t) || ehAdmin()) && t.tipo === 'geral' ? `<button type="button" class="botao texto peq" data-editar="${t.id}">Editar</button>` : ''}${ehMeu(t) || ehAdmin() ? botaoAtivo('tramas', t) : ''}</td>
+            <td style="white-space:nowrap">${t.tipo === 'geral' ? `<button type="button" class="botao texto peq" data-editar="${t.id}">Editar</button>` : ''}${ehMeu(t) || ehAdmin() ? botaoAtivo('tramas', t) : ''}${ehMeu(t) && t.substitui_id ? '<span class="ajuda" style="display:block;font-size:11px;color:var(--texto-2)">editada da base</span>' : ''}</td>
           </tr>`).join('')}</tbody></table></div>`
         : '<div class="vazio">Nenhuma trama cadastrada.</div>'}`;
     document.getElementById('nova-trama').addEventListener('click', () => formTrama(null, recarregar));
@@ -857,52 +868,89 @@
   function formTrama(t, recarregar) {
     t = t || {};
     const fios = estado.tiposMaterial.filter((x) => x.grupo === 'fio');
+    const usoInicial = t.id ? (t.usa_vertical !== false && t.usa_horizontal ? 'ambas' : t.usa_horizontal ? 'horizontal' : 'vertical') : 'vertical';
+    const bloco = (suf, rot, ajuda, v) => `
+        <div class="trama-dir" data-dir="${suf ? 'horizontal' : 'vertical'}">
+          <h4 style="margin:16px 0 4px;color:var(--terracota)">${rot}</h4>
+          <p class="ajuda" style="margin:0 0 10px;color:var(--texto-2);font-size:13px">${ajuda}</p>
+          <div class="grade g2">
+            ${campo('Largura de uma trama', numeroCom('largura_trama' + suf + '_cm', v.l, 'cm', 'min="0"'))}
+            ${campo('Cordões em cada trama', numeroCom('fios_por_trama' + suf, v.f, 'cordões', 'min="1" step="1"'))}
+            ${campo('Metros de cordão...', numeroCom('rendimento_metros' + suf, v.rm ?? 1, 'm', 'min="0"'))}
+            ${campo('...fazem quantos cm de trama', numeroCom('rendimento_cm' + suf, v.rc, 'cm', 'min="0"'))}
+          </div>
+        </div>`;
     abrirModal({
-      titulo: t.id ? 'Editar trama' : 'Nova trama',
-      corpo: `
+      titulo: viraMinha(t) ? 'Editar trama da base' : t.id ? 'Editar trama' : 'Nova trama',
+      corpo: `${viraMinha(t) ? '<p class="aviso" style="margin:0 0 14px">Esta trama é da <strong>base</strong>. Ao salvar, ela vira <strong>sua</strong>: a base continua igual para as outras artesãs e, para você, passa a valer a sua versão.</p>' : ''}
         <div class="grade g2">
           ${campo('Nome da trama', entrada('nome', t.nome, 'required placeholder="Ex.: Trama X"'))}
           ${campo('Material', `<select name="tipo_material_id" required data-add-tabela="tipos_material" data-add-grupo="fio"><option value="">Escolha...</option>${opcoesLista(fios, t.tipo_material_id)}${opcaoAdicionar()}</select>`)}
           ${campo('Espessura', numeroCom('espessura_mm', t.espessura_mm, 'mm', 'min="0" required'))}
         </div>
-        <h3 style="margin:20px 0 10px">Medidas da trama</h3>
-        <div class="grade g2">
-          ${campo('Largura de uma trama', numeroCom('largura_trama_cm', t.largura_trama_cm, 'cm', 'min="0" required'))}
-          ${campo('Fios em cada trama', numeroCom('fios_por_trama', t.fios_por_trama, 'fios', 'min="1" step="1" required'))}
-          ${campo('Metros de fio...', numeroCom('rendimento_metros', t.rendimento_metros ?? 1, 'm', 'min="0" required'))}
-          ${campo('...fazem quantos cm de trama', numeroCom('rendimento_cm', t.rendimento_cm, 'cm', 'min="0" required'))}
+        <h3 style="margin:20px 0 6px">Medidas da trama</h3>
+        <div class="campo"><label>Os cordões vão em qual direção?</label>
+          <div class="opcoes-linha" role="radiogroup">
+            <label><input type="radio" name="uso" value="vertical" ${usoInicial === 'vertical' ? 'checked' : ''}> Só vertical</label>
+            <label><input type="radio" name="uso" value="horizontal" ${usoInicial === 'horizontal' ? 'checked' : ''}> Só horizontal</label>
+            <label><input type="radio" name="uso" value="ambas" ${usoInicial === 'ambas' ? 'checked' : ''}> Vertical e horizontal</label>
+          </div>
         </div>
+        ${bloco('', 'Cordões na vertical', 'Descem de cima para baixo. A largura da peça define quantas tramas ficam lado a lado.', { l: t.largura_trama_cm, f: t.fios_por_trama, rm: t.rendimento_metros, rc: t.rendimento_cm })}
+        ${bloco('_h', 'Cordões na horizontal', 'Atravessam de um lado ao outro. A altura da peça define quantas tramas ficam uma sobre a outra.', { l: t.largura_trama_h_cm, f: t.fios_por_trama_h, rm: t.rendimento_metros_h, rc: t.rendimento_cm_h })}
         <div class="calculo" id="calc-trama" style="margin-top:14px"></div>
         <div style="margin-top:14px">${campo('Observações', `<textarea name="descricao" rows="2">${esc(t.descricao)}</textarea>`)}</div>`,
       aoAbrir: (form) => {
         const atualizar = () => {
-          const l = valorNum(form.largura_trama_cm.value), f = valorNum(form.fios_por_trama.value);
-          const rm = valorNum(form.rendimento_metros.value), rc = valorNum(form.rendimento_cm.value);
+          const uso = form.querySelector('[name=uso]:checked').value;
+          const usaV = uso !== 'horizontal', usaH = uso !== 'vertical';
+          form.querySelector('[data-dir=vertical]').style.display = usaV ? '' : 'none';
+          form.querySelector('[data-dir=horizontal]').style.display = usaH ? '' : 'none';
+          const linhas = [];
+          const ex = (suf, conta, percorre, rotConta) => {
+            const l = valorNum(form['largura_trama' + suf + '_cm'].value), f = valorNum(form['fios_por_trama' + suf].value);
+            const rm = valorNum(form['rendimento_metros' + suf].value), rc = valorNum(form['rendimento_cm' + suf].value);
+            if (!(l && f && rm && rc)) return null;
+            const tramas = Math.ceil(conta / l - 1e-9);
+            return `${tramas} tramas ${rotConta} → <strong>${tramas * f} cordões de ${numero((percorre / rc) * rm)} m</strong>`;
+          };
+          if (usaV) linhas.push(ex('', 30, 50, 'lado a lado'));
+          if (usaH) linhas.push(ex('_h', 50, 30, 'uma sobre a outra'));
           const c = document.getElementById('calc-trama');
-          if (!(l && f && rm && rc)) { c.textContent = 'Preencha as medidas para ver um exemplo.'; return; }
-          const tramas = Math.ceil(30 / l), totalFios = tramas * f, porFio = (50 / rc) * rm;
-          c.innerHTML = `Exemplo: peça de <strong>30 cm</strong> de largura e <strong>50 cm</strong> de comprimento → ${tramas} tramas, <strong>${totalFios} fios de ${numero(porFio)} m</strong> (antes da sobra).`;
+          if (linhas.some((x) => !x)) { c.textContent = 'Preencha as medidas para ver um exemplo.'; return; }
+          c.innerHTML = `Exemplo: peça de <strong>30 cm</strong> de largura e <strong>50 cm</strong> de altura<br>` +
+            linhas.map((x, k) => (linhas.length > 1 ? (k === 0 ? 'Vertical: ' : 'Horizontal: ') : '') + x).join('<br>') + '<br><span style="font-size:12px">(antes da sobra)</span>';
         };
-        form.addEventListener('input', atualizar);
+        form.addEventListener('input', atualizar); form.addEventListener('change', atualizar);
         atualizar();
       },
       aoSalvar: async (d) => {
+        const uso = d.get('uso') || 'vertical';
+        const usaV = uso !== 'horizontal', usaH = uso !== 'vertical';
+        const med = (suf) => ({
+          l: valorNum(d.get('largura_trama' + suf + '_cm')), f: Math.round(valorNum(d.get('fios_por_trama' + suf)) || 0) || null,
+          rm: valorNum(d.get('rendimento_metros' + suf)), rc: valorNum(d.get('rendimento_cm' + suf))
+        });
+        const v = med(''), h = med('_h');
+        const ok = (m) => m.l && m.f && m.rm && m.rc;
         const dados = {
           nome: d.get('nome').trim(),
           tipo: 'geral',
           tipo_material_id: d.get('tipo_material_id') || null,
           espessura_mm: valorNum(d.get('espessura_mm')),
-          largura_trama_cm: valorNum(d.get('largura_trama_cm')),
-          fios_por_trama: Math.round(valorNum(d.get('fios_por_trama')) || 0) || null,
-          rendimento_metros: valorNum(d.get('rendimento_metros')),
-          rendimento_cm: valorNum(d.get('rendimento_cm')),
+          usa_vertical: usaV, usa_horizontal: usaH,
+          largura_trama_cm: usaV ? v.l : null, fios_por_trama: usaV ? v.f : null, rendimento_metros: usaV ? v.rm : null, rendimento_cm: usaV ? v.rc : null,
+          largura_trama_h_cm: usaH ? h.l : null, fios_por_trama_h: usaH ? h.f : null, rendimento_metros_h: usaH ? h.rm : null, rendimento_cm_h: usaH ? h.rc : null,
           descricao: d.get('descricao').trim() || null
         };
         if (!dados.nome || !dados.tipo_material_id) throw new Error('Informe o nome e o material.');
-        if (!(dados.largura_trama_cm && dados.fios_por_trama && dados.rendimento_metros && dados.rendimento_cm)) throw new Error('Preencha todas as medidas da trama.');
-        const r = t.id ? await sb.from('tramas').update(dados).eq('id', t.id) : await sb.from('tramas').insert(dados);
+        if (usaV && !ok(v)) throw new Error('Preencha todas as medidas dos cordões na vertical.');
+        if (usaH && !ok(h)) throw new Error('Preencha todas as medidas dos cordões na horizontal.');
+        const copia = viraMinha(t);
+        const r = copia ? await sb.from('tramas').insert({ ...dados, substitui_id: t.id })
+          : t.id ? await sb.from('tramas').update(dados).eq('id', t.id) : await sb.from('tramas').insert(dados);
         if (r.error) throw r.error;
-        toast('Trama salva.');
+        toast(copia ? 'Trama salva como sua.' : 'Trama salva.');
         recarregar();
       }
     });
@@ -912,12 +960,12 @@
   async function abaNos(raiz) {
     const { data, error } = await filtrarAtivos(sb.from('consumo_nos').select('*').order('espessura_mm'));
     if (error) throw error;
-    const lista = (data || []).sort((a, b) => ((estado.nos.find((n) => n.id === a.no_id) || {}).nome || '').localeCompare((estado.nos.find((n) => n.id === b.no_id) || {}).nome || ''));
+    const lista = semSubstituidos(data || []).sort((a, b) => ((estado.nos.find((n) => n.id === a.no_id) || {}).nome || '').localeCompare((estado.nos.find((n) => n.id === b.no_id) || {}).nome || ''));
     const recarregar = () => abaNos(raiz).catch(erro);
     const nomeNo = (id) => (estado.nos.find((n) => n.id === id) || {}).nome || '';
     raiz.innerHTML = `
       <div class="acoes" style="margin:0 0 14px;justify-content:space-between;align-items:center">
-        <span style="color:var(--texto-2);font-size:14px">Quanto de fio cada nó gasta, por material e espessura. Se o seu consumo for diferente da base, cadastre o seu.</span>
+        <span style="color:var(--texto-2);font-size:14px">Quanto de cordão cada nó gasta, por material e espessura. Se o seu consumo for diferente da base, cadastre o seu.</span>
         <button type="button" class="botao" id="novo-consumo">+ Novo consumo</button>
       </div>
       ${lista.length ? `<div class="tabela-rolagem"><table class="lista">
@@ -929,7 +977,7 @@
             <td>${numero(c.espessura_mm)} mm</td>
             <td class="num">${numero(c.consumo_cm)} cm</td>
             <td>${seloOrigem(c)}</td>
-            <td style="white-space:nowrap">${ehMeu(c) || ehAdmin() ? `<button type="button" class="botao texto peq" data-editar="${c.id}">Editar</button>${botaoAtivo('consumo_nos', c)}` : ''}</td>
+            <td style="white-space:nowrap"><button type="button" class="botao texto peq" data-editar="${c.id}">Editar</button>${ehMeu(c) || ehAdmin() ? botaoAtivo('consumo_nos', c) : ''}${ehMeu(c) && c.substitui_id ? '<span class="ajuda" style="display:block;font-size:11px;color:var(--texto-2)">editado da base</span>' : ''}</td>
           </tr>`).join('')}</tbody></table></div>`
         : '<div class="vazio">Nenhum consumo de nó cadastrado.</div>'}
       <p style="font-size:13px;color:var(--texto-2);margin-top:14px">Nós disponíveis: ${estado.nos.map((n) => esc(n.nome)).join(', ')}. Precisa de outro tipo de nó? Peça ao administrador.</p>`;
@@ -942,20 +990,22 @@
     c = c || {};
     const fios = estado.tiposMaterial.filter((x) => x.grupo === 'fio');
     abrirModal({
-      titulo: c.id ? 'Editar consumo do nó' : 'Novo consumo de nó',
-      corpo: `
+      titulo: viraMinha(c) ? 'Editar consumo da base' : c.id ? 'Editar consumo do nó' : 'Novo consumo de nó',
+      corpo: `${viraMinha(c) ? '<p class="aviso" style="margin:0 0 14px">Este consumo é da <strong>base</strong>. Ao salvar, ele vira <strong>seu</strong>: a base continua igual para as outras artesãs e, nos seus cálculos, vale o seu número.</p>' : ''}
         <div class="grade g2">
           ${campo('Nó', `<select name="no_id" required data-add-tabela="nos"><option value="">Escolha...</option>${opcoesLista(estado.nos, c.no_id)}${opcaoAdicionar()}</select>`)}
           ${campo('Material', `<select name="tipo_material_id" required data-add-tabela="tipos_material" data-add-grupo="fio"><option value="">Escolha...</option>${opcoesLista(fios, c.tipo_material_id)}${opcaoAdicionar()}</select>`)}
           ${campo('Espessura', numeroCom('espessura_mm', c.espessura_mm, 'mm', 'min="0" required'))}
-          ${campo('Cada nó gasta', numeroCom('consumo_cm', c.consumo_cm, 'cm de fio', 'min="0" required'))}
+          ${campo('Cada nó gasta', numeroCom('consumo_cm', c.consumo_cm, 'cm de cordão', 'min="0" required'))}
         </div>`,
       aoSalvar: async (d) => {
         const dados = { no_id: d.get('no_id'), tipo_material_id: d.get('tipo_material_id'), espessura_mm: valorNum(d.get('espessura_mm')), consumo_cm: valorNum(d.get('consumo_cm')) };
         if (!dados.no_id || !dados.tipo_material_id || !dados.espessura_mm || !dados.consumo_cm) throw new Error('Preencha todos os campos.');
-        const r = c.id ? await sb.from('consumo_nos').update(dados).eq('id', c.id) : await sb.from('consumo_nos').insert(dados);
+        const copia = viraMinha(c);
+        const r = copia ? await sb.from('consumo_nos').insert({ ...dados, substitui_id: c.id })
+          : c.id ? await sb.from('consumo_nos').update(dados).eq('id', c.id) : await sb.from('consumo_nos').insert(dados);
         if (r.error) throw r.error;
-        toast('Consumo salvo.');
+        toast(copia ? 'Consumo salvo como seu.' : 'Consumo salvo.');
         recarregar();
       }
     });
@@ -967,7 +1017,7 @@
     if (error) throw error;
     const lista = data || [];
     const recarregar = async () => { const t = await sb.from('tipos_material').select('*').eq('ativo', true).order('nome'); estado.tiposMaterial = t.data || []; abaTipos(raiz).catch(erro); };
-    const GRUPOS = { fio: 'Fio ou corda', acessorio: 'Acessório', fixacao: 'Fixação' };
+    const GRUPOS = { fio: 'Cordão ou corda', acessorio: 'Acessório', fixacao: 'Fixação' };
     raiz.innerHTML = `
       <div class="acoes" style="margin:0 0 14px;justify-content:space-between;align-items:center">
         <span style="color:var(--texto-2);font-size:14px">Os tipos que aparecem na hora de cadastrar um material. Os seus ficam só para você.</span>
@@ -1149,7 +1199,7 @@
      --------------------------------------------------------------- */
   const opcaoAdicionar = (rotulo = '+ Adicionar novo...') => `<option value="__novo">${esc(rotulo)}</option>`;
   const LISTAS = {
-    tipos_material: { titulo: 'Novo tipo de material', ajuda: 'Ex.: Pingente de coco, Fio de juta, Argola de metal.' },
+    tipos_material: { titulo: 'Novo tipo de material', ajuda: 'Ex.: Pingente de coco, Cordão de juta, Argola de metal.' },
     nos: { titulo: 'Novo nó', ajuda: 'Depois cadastre quanto ele gasta em Biblioteca > Nós.' },
     categorias: { titulo: 'Novo tipo de peça', ajuda: 'Ex.: Chaveiro, Cortina, Tapete.' },
     categorias_financeiras: { titulo: 'Nova categoria de despesa', ajuda: 'Ex.: Aluguel da feira, Curso.' }
@@ -1163,7 +1213,7 @@
     abrirModal({
       titulo: cfgL.titulo,
       corpo: `${campo('Nome', '<input name="nome" required>', cfgL.ajuda)}
-        ${tabela === 'tipos_material' ? `<div style="margin-top:12px">${campo('É usado como', `<select name="grupo">${opcoes({ fio: 'Fio ou corda (gasto em metros)', acessorio: 'Acessório (por unidade)', fixacao: 'Fixação (gancho, olhal)' }, sel.dataset.addGrupo || 'acessorio')}</select>`)}</div>` : ''}
+        ${tabela === 'tipos_material' ? `<div style="margin-top:12px">${campo('É usado como', `<select name="grupo">${opcoes({ fio: 'Cordão ou corda (gasto em metros)', acessorio: 'Acessório (por unidade)', fixacao: 'Fixação (gancho, olhal)' }, sel.dataset.addGrupo || 'acessorio')}</select>`)}</div>` : ''}
         ${tabela === 'categorias' ? `<div style="margin-top:12px">${campo('Perguntas do projeto', `<select name="familia">${opcoes(FAMILIAS, 'livre')}</select>`)}</div>` : ''}
         <p class="ajuda" style="margin:12px 0 0;font-size:12px;color:var(--texto-2)">Fica salvo só para você.</p>`,
       aoSalvar: async (d) => {
@@ -1195,7 +1245,7 @@
   /* ---------------------------------------------------------------
      Compartilhado com os outros módulos (projetos, propostas, assistente)
      --------------------------------------------------------------- */
-  Object.assign(App, { carrinho, prepararImagem, ACEITA_IMG, sb, estado, cfg, esc, moeda, numero, valorNum, toast, erro, traduzErro, abrirModal, campo, dica, entrada, numeroCom, opcoes, opcoesLista, area, ehAdmin, ehMeu, nomeTipo, telaShell, formCliente, formMaterial, opcaoAdicionar, nomeMaterial, TIPOS_TRAMA, MODELOS, FAMILIAS });
+  Object.assign(App, { semSubstituidos, carrinho, prepararImagem, ACEITA_IMG, sb, estado, cfg, esc, moeda, numero, valorNum, toast, erro, traduzErro, abrirModal, campo, dica, entrada, numeroCom, opcoes, opcoesLista, area, ehAdmin, ehMeu, nomeTipo, telaShell, formCliente, formMaterial, opcaoAdicionar, nomeMaterial, TIPOS_TRAMA, MODELOS, FAMILIAS });
 
   /* ---------------------------------------------------------------
      Inicialização
