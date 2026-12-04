@@ -93,10 +93,8 @@
   function consumoDoNo(ctx, noId, material) {
     if (!material) return null;
     const cands = (ctx.consumoNos || []).filter((c) => c.ativo !== false && c.no_id === noId && c.tipo_material_id === material.tipo_material_id && Math.abs(num(c.espessura_mm) - num(material.espessura_mm)) < 0.01);
-    // O da artesã vale mais que o da base; a versão editada vale mais que a original.
-    const validos = cands.filter((c) => !cands.some((o) => o.substitui_id === c.id));
-    validos.sort((a, b) => (b.artesa_id ? 1 : 0) - (a.artesa_id ? 1 : 0));
-    cands.length = 0; cands.push(...validos);
+    // O da artesã vale mais que o da base.
+    cands.sort((a, b) => (b.artesa_id ? 1 : 0) - (a.artesa_id ? 1 : 0));
     return cands[0] ? num(cands[0].consumo_cm) : null;
   }
 
@@ -205,40 +203,22 @@
     return r;
   }
 
-  // Trama com cordões na vertical, na horizontal ou nas duas direções.
-  // Vertical: a largura da peça define quantas tramas lado a lado; cada cordão percorre o comprimento.
-  // Horizontal: o comprimento (altura) define quantas tramas uma sobre a outra; cada cordão percorre a largura.
-  function direcoesDaTrama(trama) {
-    const v = trama.usa_vertical !== false, h = !!trama.usa_horizontal;
-    const d = [];
-    if (v) d.push({ chave: 'vertical', lt: num(trama.largura_trama_cm), fpt: num(trama.fios_por_trama), rm: num(trama.rendimento_metros), rc: num(trama.rendimento_cm) });
-    if (h) d.push({ chave: 'horizontal', lt: num(trama.largura_trama_h_cm), fpt: num(trama.fios_por_trama_h), rm: num(trama.rendimento_metros_h), rc: num(trama.rendimento_cm_h) });
-    return d;
-  }
   function calcularTrama(p, trama, perfil, extrasPorFioCm) {
     if (!trama) return { erro: 'Escolha a trama.' };
     const larg = num(p.largura_cm), comp = num(p.comprimento_cm), pecas = Math.max(1, Math.round(num(p.pecas, 1)));
+    const lt = num(trama.largura_trama_cm), fpt = num(trama.fios_por_trama), rm = num(trama.rendimento_metros), rc = num(trama.rendimento_cm);
     if (!(larg > 0 && comp > 0)) return { erro: 'Informe largura e comprimento da trama.' };
-    const dirs = direcoesDaTrama(trama);
-    if (!dirs.length || dirs.some((d) => !(d.lt > 0 && d.fpt > 0 && d.rm > 0 && d.rc > 0))) return { erro: `A trama "${trama.nome}" está sem medidas na Biblioteca.` };
+    if (!(lt > 0 && fpt > 0 && rm > 0 && rc > 0)) return { erro: `A trama "${trama.nome}" está sem medidas na Biblioteca.` };
+    const tramas = Math.ceil(larg / lt - 1e-9);
+    const fios = tramas * fpt;
+    const baseCm = (comp / rc) * rm * 100;
     const sobra = num(perfil.sobra_por_fio_cm, 10);
-    const direcoes = dirs.map((d, k) => {
-      const conta = d.chave === 'vertical' ? larg : comp;      // dimensão que define quantas tramas
-      const percorre = d.chave === 'vertical' ? comp : larg;   // dimensão que cada cordão percorre
-      const tramas = Math.ceil(conta / d.lt - 1e-9);
-      const cordoes = tramas * d.fpt;
-      const baseCm = (percorre / d.rc) * d.rm * 100;
-      const extras = k === 0 ? extrasPorFioCm : 0;              // franja, nós etc. continuam os cordões da 1ª direção
-      const cm = baseCm + extras + sobra;
-      return { chave: d.chave, tramas, cordoes, comprimento_m: r2(cm / 100), trama_m: r2(baseCm / 100), extras_m: r2(extras / 100), metros: r2((cordoes * pecas * cm) / 100) };
-    });
-    const nomeDir = (d) => (dirs.length > 1 ? (d.chave === 'vertical' ? ' (vertical)' : ' (horizontal)') : '');
-    const p0 = direcoes[0];
+    const fioCm = baseCm + extrasPorFioCm + sobra;
     return {
-      tramas: p0.tramas, fios_por_peca: direcoes.reduce((s, d) => s + d.cordoes, 0), pecas, direcoes,
-      cortes: direcoes.map((d) => ({ descricao: `Cordões da trama ${trama.nome}${nomeDir(d)}`, quantidade: d.cordoes * pecas, comprimento_m: d.comprimento_m })),
-      detalhe: { trama_m: p0.trama_m, extras_m: p0.extras_m, sobra_m: r2(sobra / 100) },
-      metros: r2(direcoes.reduce((s, d) => s + d.metros, 0))
+      tramas, fios_por_peca: fios, pecas,
+      cortes: [{ descricao: `Fios da trama ${trama.nome}`, quantidade: fios * pecas, comprimento_m: r2(fioCm / 100) }],
+      detalhe: { trama_m: r2(baseCm / 100), extras_m: r2(extrasPorFioCm / 100), sobra_m: r2(sobra / 100) },
+      metros: r2((fios * pecas * fioCm) / 100)
     };
   }
 
@@ -288,7 +268,7 @@
           if (aplicado) res[i] = { incluido_em: Number(p.aplicar_em), metros: 0 };
           else {
             const fios = Math.max(0, Math.round(num(p.fios))), comp = num(p.comprimento_cm), sobra = num(perfil.sobra_por_fio_cm, 10);
-            if (!(fios > 0 && comp > 0)) res[i] = { erro: 'Informe quantos cordões e o comprimento.' };
+            if (!(fios > 0 && comp > 0)) res[i] = { erro: 'Informe quantos fios e o comprimento.' };
             else res[i] = { cortes: [{ descricao: c.descricao || 'Trecho sem trama', quantidade: fios, comprimento_m: r2((comp + sobra) / 100) }], metros: r2(fios * (comp + sobra) / 100) };
           }
         } else if (c.tipo === 'no') {

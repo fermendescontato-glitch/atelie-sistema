@@ -269,6 +269,7 @@
     { rota: 'documentos', rotulo: 'Documentos' },
     { rota: 'biblioteca', rotulo: 'Biblioteca', tambem: ['nota'] },
     { rota: 'configuracoes', rotulo: 'Configurações' },
+    { rota: 'usuarios', rotulo: 'Usuários', admin: true },
     { rota: 'insights', rotulo: 'Insights da Nath', admin: true }
   ];
 
@@ -285,18 +286,65 @@
           ${MENU.filter((m) => !m.admin || ehAdmin()).map((m) => `<a href="#/${m.rota}" class="${m.rota === atual || (m.tambem || []).includes(atual) ? 'ativo' : ''}">${esc(m.rotulo)}${m.breve ? '<span class="em-breve">em breve</span>' : ''}</a>`).join('')}
           <div class="rodape">
             ${esc(p.nome || p.email || '')}${ehAdmin() ? ' · admin' : ''}<br>
-            <button type="button" id="sair">Sair</button>
+            <button type="button" id="minha-senha">Trocar senha</button> · <button type="button" id="sair">Sair</button>
             <div style="margin-top:8px;opacity:.7">v${esc(cfg.versao)}</div>
           </div>
         </nav>
         <main class="conteudo" id="conteudo"><div class="carregando">Carregando...</div></main>
       </div>`;
     document.getElementById('sair').addEventListener('click', () => sb.auth.signOut());
+    document.getElementById('minha-senha').addEventListener('click', trocarMinhaSenha);
     const paginas = Object.assign({ inicio: paginaInicio, clientes: paginaClientes, biblioteca: paginaBiblioteca, configuracoes: paginaConfiguracoes }, App.paginas);
     (paginas[atual] || paginaEmBreve)().catch(erro);
   }
 
   const area = () => document.getElementById('conteudo');
+
+  /* Senha: no primeiro acesso (senha provisória) e quando ela quiser trocar */
+  async function salvarMinhaSenha(senha) {
+    const { error } = await sb.auth.updateUser({ password: senha });
+    if (error) {
+      if (/different from the old|should be different|same_password/i.test(error.message)) throw new Error('A nova senha precisa ser diferente da provisória.');
+      throw error;
+    }
+    const r = await sb.from('perfis').update({ trocar_senha: false }).eq('id', estado.sessao.user.id).select().single();
+    if (!r.error) estado.perfil = r.data;
+  }
+  function telaCriarSenha() {
+    const p = estado.perfil || {};
+    app.innerHTML = `
+      <main class="login">
+        <form class="login-card" id="form-senha" novalidate>
+          <div class="marca">ATELIÊ</div>
+          <h1>Crie a sua senha</h1>
+          <p>Olá${p.nome ? ', ' + esc(p.nome.split(' ')[0]) : ''}! Você entrou com uma senha provisória. Crie agora a sua senha: só você vai saber.</p>
+          ${App.camposSenha('Nova senha')}
+          <div class="erro-msg" hidden></div>
+          <button class="botao" type="submit">Salvar e entrar</button>
+          <p style="font-size:13px"><button type="button" class="botao texto peq" id="sair-senha">Sair</button></p>
+        </form>
+      </main>`;
+    const form = document.getElementById('form-senha');
+    App.ligarSenha(form);
+    document.getElementById('sair-senha').addEventListener('click', () => sb.auth.signOut());
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const caixa = form.querySelector('.erro-msg'); caixa.hidden = true;
+      const bt = form.querySelector('[type=submit]'); bt.disabled = true;
+      try { await salvarMinhaSenha(App.validarSenha(new FormData(form))); toast('Senha criada. Bem-vinda!'); telaShell(); }
+      catch (e) { caixa.textContent = traduzErro(e); caixa.hidden = false; }
+      finally { bt.disabled = false; }
+    });
+  }
+  function trocarMinhaSenha() {
+    abrirModal({
+      titulo: 'Trocar a minha senha',
+      textoSalvar: 'Salvar senha',
+      corpo: App.camposSenha('Nova senha'),
+      aoAbrir: (form) => App.ligarSenha(form),
+      aoSalvar: async (d) => { await salvarMinhaSenha(App.validarSenha(d)); toast('Senha trocada.'); }
+    });
+  }
 
   /* ---------------------------------------------------------------
      Início
@@ -1255,10 +1303,11 @@
     if (!sessao) { estado.perfil = null; telaLogin(); return; }
     app.innerHTML = '<div class="carregando">Carregando...</div>';
     try { await carregarBase(); } catch (e) { erro(e); }
+    if (estado.perfil && estado.perfil.trocar_senha) { telaCriarSenha(); return; }
     telaShell();
   }
 
-  window.addEventListener('hashchange', () => { document.querySelectorAll('.fundo-modal').forEach((m) => m.remove()); if (estado.sessao) telaShell(); });
+  window.addEventListener('hashchange', () => { document.querySelectorAll('.fundo-modal').forEach((m) => m.remove()); if (estado.sessao && !(estado.perfil && estado.perfil.trocar_senha)) telaShell(); });
 
   sb.auth.getSession().then(({ data }) => aoMudarSessao(data.session)).catch((e) => { console.error(e); telaLogin(); });
   sb.auth.onAuthStateChange((evento, sessao) => {

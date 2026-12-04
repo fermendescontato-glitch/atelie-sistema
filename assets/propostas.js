@@ -397,8 +397,7 @@
     itens.forEach((i, k) => {
       const pr = projetos[i.projeto_id];
       const rs = resumos[k];
-      // Só entram as fotos que existem: sem foto, a página se ajusta e não fica espaço em branco
-      const refs = ((pr && pr.pj.referencias) || []).filter((r) => r && urlDe(r)).slice(0, 2);
+      const refs = (pr && pr.pj.referencias) || [];
       const foto1 = urlDe(refs[0]), foto2 = urlDe(refs[1]);
       const cor = prop.cor_material && prop.cor_material !== 'a definir' ? prop.cor_material : (rs && rs.fioPrincipal && rs.fioPrincipal.cor) || 'cor a definir';
       const cartao = (rot, val, sub) => `<div style="border:1.5px solid ${P};border-radius:12px;padding:14px 18px"><div style="font-size:12px;letter-spacing:.08em;font-weight:700">${esc(rot)}</div><div style="font-size:22px;font-weight:900">${esc(val)}</div>${sub ? `<div style="font-size:14px;color:${ESC}">${esc(sub)}</div>` : ''}</div>`;
@@ -408,11 +407,11 @@
       if (cidade) cartoes.push(cartao('LOCAL', cidade, prop.deslocamento_incluso ? 'deslocamento incluso' : ''));
       else cartoes.push(cartao('ENTREGA', prop.previsao_entrega || 'a combinar', ''));
       folhas.push(folha(`background:${F};color:${P};display:flex;flex-direction:column`, `
-        ${foto1 ? `<div style="position:relative;width:100%;height:540px;background:#fff">
-          <img src="${esc(foto1)}" alt="" style="width:100%;height:540px;object-fit:contain">
-          ${refs[0].legenda ? `<div style="position:absolute;left:20px;bottom:16px;background:${F};color:${ESC};font-size:12px;padding:4px 10px;border-radius:4px">${esc(refs[0].legenda)}</div>` : ''}
-        </div>` : ''}
-        <div style="box-sizing:border-box;padding:${foto1 ? '34px' : '88px'} 80px 0;display:flex;flex-direction:column;gap:${foto1 ? '18px' : '26px'}">
+        <div style="position:relative;width:100%;height:540px;background:#fff">
+          ${foto1 ? `<img src="${esc(foto1)}" alt="" style="width:100%;height:540px;object-fit:contain">` : `<div style="height:540px;display:grid;place-items:center;color:${ESC};font-size:14px;background:${F}">Foto do projeto</div>`}
+          ${refs[0] && refs[0].legenda ? `<div style="position:absolute;left:20px;bottom:16px;background:${F};color:${ESC};font-size:12px;padding:4px 10px;border-radius:4px">${esc(refs[0].legenda)}</div>` : ''}
+        </div>
+        <div style="box-sizing:border-box;padding:34px 80px 0;display:flex;flex-direction:column;gap:18px">
           <h1 style="margin:0;font-size:37px;font-weight:900;line-height:1;color:${P}">${i.opcao ? 'Opção ' + esc(i.opcao) : 'O projeto'}</h1>
           <div style="font-size:17px;line-height:1.55">${esc((rs && rs.resumo) || (pr && pr.pj.nome) || '')}</div>
           <div style="display:flex;gap:20px;align-items:stretch">

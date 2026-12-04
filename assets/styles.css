@@ -295,3 +295,8 @@ a.atalho:hover{filter:brightness(.95)}
 .ck-pulso{animation:ckpulso .35s ease}
 @keyframes ckpulso{0%{transform:scale(1)}50%{transform:scale(.96)}100%{transform:scale(1)}}
 .modal-largo .modal{max-width:960px;width:100%}
+
+/* v0.6.4 · Senha */
+.ver-senha{border:0;background:transparent;color:var(--terracota);font-weight:700;font-size:12px;cursor:pointer;padding:0 4px}
+.rodape #minha-senha{background:none;border:0;color:inherit;text-decoration:underline;cursor:pointer;padding:0;font:inherit}
+.login-card .grade.g2{grid-template-columns:1fr}

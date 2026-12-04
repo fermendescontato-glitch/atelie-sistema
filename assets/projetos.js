@@ -12,8 +12,8 @@
   const TIPOS_COMP = {
     vao: { rotulo: 'Vão com ganchos', ajuda: 'Guarda-corpo, tela de proteção: trama zigzag ou quadrado entre ganchos.' },
     trama: { rotulo: 'Trama', ajuda: 'Parte trançada da peça, calculada pela largura e comprimento.' },
-    trecho_sem_trama: { rotulo: 'Trecho sem trama', ajuda: 'Parte do cordão sem trançar: franja, alça, pendente.' },
-    no: { rotulo: 'Nó', ajuda: 'Nós avulsos ou nós em cada cordão de uma trama.' },
+    trecho_sem_trama: { rotulo: 'Trecho sem trama', ajuda: 'Parte do fio sem trançar: franja, alça, pendente.' },
+    no: { rotulo: 'Nó', ajuda: 'Nós avulsos ou nós em cada fio de uma trama.' },
     acessorio: { rotulo: 'Acessório', ajuda: 'Argola, alça de madeira, pingente, miçanga, gancho...' },
     corte: { rotulo: 'Corte livre', ajuda: 'Quando você já sabe: tantos pedaços de tal tamanho.' }
   };
@@ -446,7 +446,7 @@
     corpo.innerHTML = `
       <section class="card">
         <h2>${fam === 'vao' ? 'O vão e os ganchos' : 'As partes da peça'}</h2>
-        <p class="sub">${fam === 'vao' ? 'Medidas do vão, a trama e os ganchos. Acessórios e outras partes ficam embaixo.' : 'Some as partes. Cada uma calcula o cordão que gasta.'}</p>
+        <p class="sub">${fam === 'vao' ? 'Medidas do vão, a trama e os ganchos. Acessórios e outras partes ficam embaixo.' : 'Some as partes. Cada uma calcula o fio que gasta.'}</p>
         ${NOMES_FAMILIA[fam] ? `<div class="aviso" style="margin-bottom:12px">As perguntas próprias de ${NOMES_FAMILIA[fam]} estão sendo preparadas com base em peças reais. Por enquanto, monte pelas partes: trama, trechos, nós e acessórios.</div>` : ''}
         <div id="lista-comp"></div>
         <div class="add-comp">${botoes.map((k) => `<button type="button" class="botao sec peq" data-add="${k}" title="${esc(TIPOS_COMP[k].ajuda)}">+ ${TIPOS_COMP[k].rotulo}</button>`).join('')}</div>
@@ -454,7 +454,7 @@
       <section class="card">
         <h2>Ajustes deste projeto</h2><p class="sub">Valem só para este projeto.</p>
         <div class="grade g3">
-          ${campo('Sobra em cada cordão', `<div class="com-sufixo"><input type="number" step="any" min="0" data-aj="sobra_por_fio_cm" value="${aj.sobra_por_fio_cm ?? 10}"><span>cm</span></div>`, '', 'Margem de corte somada no fim de cada cordão, para o arremate e para não faltar.')}
+          ${campo('Sobra em cada fio', `<div class="com-sufixo"><input type="number" step="any" min="0" data-aj="sobra_por_fio_cm" value="${aj.sobra_por_fio_cm ?? 10}"><span>cm</span></div>`, '', 'Margem de corte somada no fim de cada fio, para o arremate e para não faltar.')}
           ${campo('Arredondar na proposta', `<select data-aj="arredondar_para">${opcoes({ 1: 'Não arredondar', 5: 'Para cima, de 5 em 5', 10: 'Para cima, de 10 em 10', 50: 'Para cima, de 50 em 50' }, String(aj.arredondar_para ?? 10))}</select>`, '', 'Na proposta, o material aparece arredondado para cima. Ex.: 44 ganchos viram 50.')}
         </div>
       </section>`;
@@ -490,16 +490,16 @@
     gancho: 'Gancho cadastrado na Biblioteca. Escolha para o custo dos ganchos entrar no preço.',
     fornece: 'Se o cliente ou o marceneiro compra os ganchos, eles não entram no seu custo.',
     coloca: 'Se o marceneiro coloca, a proposta avisa que você enviará as medidas e a ficha de furação.',
-    trama: 'Trama cadastrada na Biblioteca, com largura, cordões e quanto de cordão gasta por cm.',
-    fio: 'Cordão ou corda cadastrado na Biblioteca, com preço.',
-    largura_peca: 'Largura final da parte trançada. Define quantos cordões lado a lado.',
+    trama: 'Trama cadastrada na Biblioteca, com largura, fios e quanto de fio gasta por cm.',
+    fio: 'Fio ou corda cadastrado na Biblioteca, com preço.',
+    largura_peca: 'Largura final da parte trançada. Define quantos fios lado a lado.',
     comprimento_trama: 'Altura ou comprimento final da parte trançada.',
     pecas: 'Quantas peças iguais. Ex.: 2 alças iguais = 2.',
-    onde: 'Nos cordões de uma trama (ex.: franja, que continua os mesmos cordões) ou em cordões separados (ex.: alça cortada à parte).',
-    comprimento: 'Quanto de cordão cada trecho usa, em cm. Se o cordão é dobrado ao meio, conte as duas metades.',
-    fios: 'Quantos cordões separados formam este trecho.',
+    onde: 'Nos fios de uma trama (ex.: franja, que continua os mesmos fios) ou em fios separados (ex.: alça cortada à parte).',
+    comprimento: 'Quanto de fio cada trecho usa, em cm. Se o fio é dobrado ao meio, conte as duas metades.',
+    fios: 'Quantos fios separados formam este trecho.',
     no: 'Tipo de nó. O consumo por nó vem da Biblioteca > Nós.',
-    nos_por_fio: 'Quantos nós cada cordão da trama recebe.',
+    nos_por_fio: 'Quantos nós cada fio da trama recebe.',
     qtd_nos: 'Total de nós avulsos.',
     acessorio: 'Argola, alça, barra, fecho, miçanga: cadastrados na Biblioteca com preço por unidade.',
     qtd: 'Quantas unidades vão na peça.'
@@ -519,15 +519,14 @@
     const selMat = (lista, atual, nome = 'material_id') => `<select data-k="${nome}"><option value="">Escolha...</option>${opcoesLista(lista, atual, nomeMaterial)}<option value="__material">+ Cadastrar material novo...</option></select>`;
     const semMat = (lista, tipo) => (lista.length ? '' : `<span class="ajuda" style="color:var(--perigo)">Nenhum ${tipo} na Biblioteca. <a href="#/biblioteca">Cadastrar</a></span>`);
     const n = (k, v, suf, extra = '') => `<div class="com-sufixo"><input type="number" step="any" data-k="${k}" value="${v ?? ''}" ${extra}><span>${suf}</span></div>`;
-    const selAplicar = (c) => `<select data-k="aplicar_em"><option value="">${c.tipo === 'no' ? 'Nós avulsos (informo a quantidade)' : 'Cordões próprios (informo quantos)'}</option>${tramasIdx.map((i) => `<option value="${i}" ${String(c.parametros.aplicar_em) === String(i) ? 'selected' : ''}>Nos fios da parte ${i + 1}: ${esc(ed.componentes[i].descricao || 'Trama')}</option>`).join('')}</select>`;
+    const selAplicar = (c) => `<select data-k="aplicar_em"><option value="">${c.tipo === 'no' ? 'Nós avulsos (informo a quantidade)' : 'Fios próprios (informo quantos)'}</option>${tramasIdx.map((i) => `<option value="${i}" ${String(c.parametros.aplicar_em) === String(i) ? 'selected' : ''}>Nos fios da parte ${i + 1}: ${esc(ed.componentes[i].descricao || 'Trama')}</option>`).join('')}</select>`;
     const A = AJUDA;
 
     caixa.innerHTML = ed.componentes.map((c, i) => {
       const p = c.parametros;
       let corpo = '';
       if (c.tipo === 'vao') {
-        const visiveis = App.semSubstituidos(ctx.tramas);
-        const vaoTramas = ctx.tramas.filter((t) => t.tipo !== 'geral' && (visiveis.includes(t) || t.id === c.trama_id));
+        const vaoTramas = ctx.tramas.filter((t) => t.tipo !== 'geral');
         const tipoT = (ctx.tramas.find((t) => t.id === c.trama_id) || {}).tipo;
         const forma = tipoT === 'vao_quadrado' ? 'quadrado' : tipoT === 'vao_rede' ? 'rede' : 'zigzag';
         corpo = `
@@ -551,12 +550,11 @@
             ${campo('Quem coloca os ganchos', `<select data-k="colocacao">${opcoes({ artesa: 'Eu', marceneiro: 'Marceneiro' }, p.colocacao || 'artesa')}</select>`, '', A.coloca)}
           </div>`;
       } else if (c.tipo === 'trama') {
-        // a trama já escolhida continua na lista, mesmo que a artesã tenha criado a versão dela depois
-        const gerais = ctx.tramas.filter((t) => t.tipo === 'geral' && (App.semSubstituidos(ctx.tramas).includes(t) || t.id === c.trama_id));
+        const gerais = ctx.tramas.filter((t) => t.tipo === 'geral');
         corpo = `
           <div class="grade g2">
             ${campo('Trama', `<select data-k="trama_id"><option value="">Escolha...</option>${opcoesLista(gerais, c.trama_id)}</select>` + (gerais.length ? '' : '<span class="ajuda" style="color:var(--perigo)">Nenhuma trama cadastrada. <a href="#/biblioteca">Cadastrar</a></span>'), '', A.trama)}
-            ${campo('Cordão', selMat(fios, c.material_id) + semMat(fios, 'fio'), '', A.fio)}
+            ${campo('Fio', selMat(fios, c.material_id) + semMat(fios, 'fio'), '', A.fio)}
           </div>
           <div class="grade g3" style="margin-top:14px">
             ${campo('Largura da peça', n('largura_cm', p.largura_cm, 'cm'), '', A.largura_peca)}
@@ -568,8 +566,8 @@
         corpo = `
           <div class="grade g2">
             ${campo('Onde', selAplicar(c), '', A.onde)}
-            ${campo('Comprimento', n('comprimento_cm', p.comprimento_cm, 'cm por cordão'), '', A.comprimento)}
-            ${proprio ? campo('Cordão', selMat(fios, c.material_id), '', A.fio) + campo('Quantos cordões', n('fios', p.fios, 'cordões', 'step="1"'), '', A.fios) : ''}
+            ${campo('Comprimento', n('comprimento_cm', p.comprimento_cm, 'cm por fio'), '', A.comprimento)}
+            ${proprio ? campo('Fio', selMat(fios, c.material_id), '', A.fio) + campo('Quantos fios', n('fios', p.fios, 'fios', 'step="1"'), '', A.fios) : ''}
           </div>`;
       } else if (c.tipo === 'no') {
         const avulso = !(p.aplicar_em !== undefined && p.aplicar_em !== '' && p.aplicar_em !== null);
@@ -577,7 +575,7 @@
           <div class="grade g2">
             ${campo('Nó', `<select data-k="no_id" data-add-tabela="nos"><option value="">Escolha...</option>${opcoesLista(estado.nos, c.no_id)}${App.opcaoAdicionar()}</select>`, '', A.no)}
             ${campo('Onde', selAplicar(c), '', A.onde)}
-            ${avulso ? campo('Cordão', selMat(fios, c.material_id), '', A.fio) + campo('Quantidade de nós', n('quantidade', p.quantidade, 'nós', 'step="1"'), '', A.qtd_nos) : campo('Nós em cada fio', n('nos_por_fio', p.nos_por_fio, 'nós', 'step="1"'), '', A.nos_por_fio)}
+            ${avulso ? campo('Fio', selMat(fios, c.material_id), '', A.fio) + campo('Quantidade de nós', n('quantidade', p.quantidade, 'nós', 'step="1"'), '', A.qtd_nos) : campo('Nós em cada fio', n('nos_por_fio', p.nos_por_fio, 'nós', 'step="1"'), '', A.nos_por_fio)}
           </div>`;
       } else if (c.tipo === 'corte') {
         corpo = `
@@ -690,7 +688,7 @@
       if (!caixa) return;
       const r = calc.componentes[i] || {};
       if (r.erro) { caixa.innerHTML = `<div class="erro-msg" style="margin-top:8px">${esc(r.erro)}</div>`; return; }
-      if (r.incluido_em !== undefined) { caixa.innerHTML = `<div class="calculo" style="margin-top:8px">Somado em cada cordão da parte ${r.incluido_em + 1}.</div>`; return; }
+      if (r.incluido_em !== undefined) { caixa.innerHTML = `<div class="calculo" style="margin-top:8px">Somado em cada fio da parte ${r.incluido_em + 1}.</div>`; return; }
       let html = '';
       if (c.tipo === 'vao' && r.ganchos) {
         const g = r.ganchos;
@@ -706,13 +704,10 @@
       } else if (c.tipo === 'corte' && r.cortes) {
         html = `<div class="calculo" style="margin-top:8px">${r.cortes[0].quantidade} pedaços de ${numero(r.cortes[0].comprimento_m)} m = <strong>${numero(r.metros)} m</strong></div>`;
       } else if (c.tipo === 'trama' && r.cortes) {
-        const dirs = r.direcoes || [{ chave: 'vertical', tramas: r.tramas, cordoes: r.fios_por_peca, comprimento_m: r.cortes[0].comprimento_m, trama_m: r.detalhe.trama_m, extras_m: r.detalhe.extras_m }];
-        const duas = dirs.length > 1;
-        html = `<div class="calculo" style="margin-top:8px">${dirs.map((d) => `${duas ? `<strong>${d.chave === 'vertical' ? 'Vertical' : 'Horizontal'}:</strong> ` : ''}${d.tramas} tramas ${d.chave === 'vertical' ? 'lado a lado' : 'uma sobre a outra'} → <strong>${d.cordoes * r.pecas} cordões de ${numero(d.comprimento_m)} m</strong>
-          <br><span style="font-size:13px">Cada cordão: ${numero(d.trama_m)} m de trama${d.extras_m ? ` + ${numero(d.extras_m)} m de outras partes` : ''} + ${numero(r.detalhe.sobra_m)} m de sobra</span>`).join('<br>')}
-          <br>Total: <strong>${numero(r.metros)} m</strong></div>`;
+        html = `<div class="calculo" style="margin-top:8px">${r.tramas} tramas lado a lado → <strong>${r.fios_por_peca * r.pecas} fios de ${numero(r.cortes[0].comprimento_m)} m</strong> = <strong>${numero(r.metros)} m</strong><br>
+          <span style="font-size:13px">Cada fio: ${numero(r.detalhe.trama_m)} m de trama${r.detalhe.extras_m ? ` + ${numero(r.detalhe.extras_m)} m de outras partes` : ''} + ${numero(r.detalhe.sobra_m)} m de sobra</span></div>`;
       } else if (c.tipo === 'trecho_sem_trama' && r.cortes) {
-        html = `<div class="calculo" style="margin-top:8px">${r.cortes[0].quantidade} cordões de ${numero(r.cortes[0].comprimento_m)} m = <strong>${numero(r.metros)} m</strong></div>`;
+        html = `<div class="calculo" style="margin-top:8px">${r.cortes[0].quantidade} fios de ${numero(r.cortes[0].comprimento_m)} m = <strong>${numero(r.metros)} m</strong></div>`;
       } else if (c.tipo === 'no' && r.consumo_cm !== undefined) {
         html = `<div class="calculo" style="margin-top:8px">${numero(r.consumo_cm)} cm por nó = <strong>${numero(r.metros)} m</strong></div>`;
       } else if (c.tipo === 'acessorio' && c.material_id) {
@@ -749,7 +744,7 @@
       ${calc.ganchos_total || calc.area_m2 || calc.metros_total ? `<div class="card"><div class="linhas">
         ${calc.ganchos_total ? `<div><span>Ganchos</span><span>${calc.ganchos_total}</span></div>` : ''}
         ${calc.area_m2 ? `<div><span>Área</span><span>${numero(calc.area_m2, 4)} m²</span></div>` : ''}
-        ${calc.metros_total ? `<div><span>Cordão / corda total</span><span>${numero(calc.metros_total)} m</span></div>` : ''}
+        ${calc.metros_total ? `<div><span>Fio / corda total</span><span>${numero(calc.metros_total)} m</span></div>` : ''}
         <div style="font-size:12px;color:var(--texto-2)"><span>Na proposta</span><span style="font-weight:400">${calc.metros_total ? window.Calc.arredondarCima(calc.metros_total, passo) + ' m' : ''}${calc.ganchos_total ? ' · ' + window.Calc.arredondarCima(calc.ganchos_total, passo) + ' ganchos' : ''}</span></div>
       </div></div>` : ''}
       ${cortes.length ? `<div class="card"><h3>Lista de corte</h3><div class="linhas">${cortes.map((k) => `<div><span>${k.quantidade}× ${esc(k.descricao)}<br><span style="font-size:12px;color:var(--texto-2);font-weight:400">parte ${k.parte}${k.emendas ? ` · ${k.emendas} emenda${k.emendas > 1 ? 's' : ''}` : ''}</span></span><span>${numero(k.comprimento_m)} m</span></div>`).join('')}</div></div>` : ''}
