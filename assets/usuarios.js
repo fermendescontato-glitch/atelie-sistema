@@ -12,9 +12,16 @@
   async function chamar(corpo) {
     const { data, error } = await sb.functions.invoke('usuarios', { body: corpo });
     if (error) {
-      let msg = error.message;
-      try { const j = await error.context.json(); if (j && j.erro) msg = j.erro; } catch (_) { /* mantém a mensagem */ }
-      if (/Failed to send|FunctionsFetchError|404/i.test(msg)) msg = 'A função "usuarios" ainda não foi publicada no Supabase. Veja o guia de atualização.';
+      // Mensagem clara para cada tipo de problema, para saber o que conferir no Supabase
+      const status = error.context && error.context.status;
+      let msg = error.message, doServidor = '';
+      try { const j = await error.context.clone().json(); doServidor = (j && (j.erro || j.message || j.msg)) || ''; } catch (_) { /* sem corpo */ }
+      if (doServidor) msg = doServidor;
+      if (error.name === 'FunctionsFetchError' || /Failed to send/i.test(error.message))
+        msg = 'Não consegui falar com a função "usuarios" no Supabase. Confira: 1) se ela aparece em Edge Functions com esse nome exato; 2) se o "Verify JWT" dela está igual ao da função "assistente"; 3) a aba Logs da função.';
+      else if (status === 404) msg = 'A função "usuarios" não foi encontrada no Supabase. Confira o nome (usuarios, sem acento) e se o Deploy terminou.';
+      else if (status === 401 && !doServidor) msg = 'O Supabase recusou o acesso à função (401). Desligue o "Verify JWT" da função "usuarios", como na função "assistente".';
+      else if (status >= 500 && !doServidor) msg = `A função "usuarios" deu erro (${status}). Veja a aba Logs dela no Supabase.`;
       throw new Error(msg);
     }
     if (data && data.erro) throw new Error(data.erro);
